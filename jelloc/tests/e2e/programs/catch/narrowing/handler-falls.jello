@@ -1,0 +1,8 @@
+// trap: NULL_DEREF
+// It would return 7 if a possibly-null read in or after a try were trusted
+// unchecked.
+// The body proves x present, but the catch falls through without doing so.
+let keep = fn(_text: Bytes): I32 { 7 };
+let fail = fn(): I32 { throw "stop"; 0 };
+let run = fn(x: ?Bytes): I32 { try { fail(); if (x == null) { return 0; } } catch { } keep(x) };
+run(null)

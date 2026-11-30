@@ -112,10 +112,11 @@ let _unwraps = fn(hir: Hir): Tuple<I32, I32> {
 };
 
 // Narrowed reads compile to unchecked unwraps: in a try, the reads the body
-// cannot change.
+// cannot change, and after a block, what every path past it learnt.
 let testNarrowedUnwraps = fn(t: Test) {
   T.equal(t, _unwraps(checkedFile(PROGRAMS + "/catch/narrowing/safe.jello", _NONE)), (2, 0));
   T.equal(t, _unwraps(checkedFile(PROGRAMS + "/nullable/narrowing/safe.jello", _NONE)), (3, 0));
+  T.equal(t, _unwraps(checkedFile(PROGRAMS + "/nullable/narrowing/blocks.jello", _NONE)), (5, 0));
 };
 
 // Namespace imports: M.x is what `import { x }` gives, so both forms compile

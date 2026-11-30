@@ -45,7 +45,7 @@ import {
 } from frontend.semantics.ModuleScope;
 import {
   assignLocal, assignmentMark, enterLoop, isNarrowed, keepNarrowings, leaveLoop, narrow, narrowings,
-  resetNarrowing, setNarrowings,
+  forgetFrom, resetNarrowing, setNarrowings,
 } from frontend.semantics.Narrowing;
 import type { SourceSpan, Syntax } from frontend.syntax.Source;
 import { syntaxSpan } from frontend.syntax.Source;
@@ -788,49 +788,34 @@ let _notHashKey = fn(ty: I32): Bool {
  * @throws a located error if a name is no type, a type has the wrong number of type arguments, or
  *   the type is a variadic or a parenthesised tuple type */
 export let checkType = fn(ty: AstType): I32 { match (ty) {
-  Named(name) => match (name) {
-    "I32" => H.TYPE_I32,
-    "I64" => H.TYPE_I64,
-    "Bool" => H.TYPE_BOOL,
-    "Bytes" => H.TYPE_BYTES,
-    "Dynamic" => H.TYPE_DYNAMIC,
-    "Null" => H.TYPE_NULL,
-    "I8" => H.TYPE_I8,
-    "I16" => H.TYPE_I16,
-    "U8" => H.TYPE_U8,
-    "U16" => H.TYPE_U16,
-    "U32" => H.TYPE_U32,
-    "U64" => H.TYPE_U64,
-    "F16" => H.TYPE_F16,
-    "F32" => H.TYPE_F32,
-    "F64" => H.TYPE_F64,
+  Named(name) => {
+    let builtin = H.builtinType(name);
+    if (builtin >= 0) { return builtin; }
     // `checkTypeParams` rejects a type parameter named as a type is.
-    _ => {
-      let named = _envNames.len() != 0 ? _envType(name) : -1;
+    let named = _envNames.len() != 0 ? _envType(name) : -1;
 
-      if (named < 0) {
-        named = _namedType(name);
+    if (named < 0) {
+      named = _namedType(name);
 
-        /* A declared type of the name hides the builtin `Atom`, `Object` or `ByteBuffer`; a
-         * bare `Array` or `List` lacks its type argument. */
-        if (named >= 0) {
-          checkTypeArgCount(name, named, 0);
-        } else {
-          named = match (name) {
-            "Atom" => H.TYPE_ATOM,
-            "Object" => H.TYPE_OBJECT,
-            "ByteBuffer" => H.TYPE_BYTE_BUFFER,
-            "Void" => { throw coded(E0401, "Void cannot be used as a value type") },
-            "Array", "List" => { throw _arityMismatch(name, 1, 0) },
-            _ => {
-              checkTypeArgCount(name, -1, 0);
-              -1
-            },
-          };
-        }
+      /* A declared type of the name hides the builtin `Atom`, `Object` or `ByteBuffer`; a
+       * bare `Array` or `List` lacks its type argument. */
+      if (named >= 0) {
+        checkTypeArgCount(name, named, 0);
+      } else {
+        named = match (name) {
+          "Atom" => H.TYPE_ATOM,
+          "Object" => H.TYPE_OBJECT,
+          "ByteBuffer" => H.TYPE_BYTE_BUFFER,
+          "Void" => { throw coded(E0401, "Void cannot be used as a value type") },
+          "Array", "List" => { throw _arityMismatch(name, 1, 0) },
+          _ => {
+            checkTypeArgCount(name, -1, 0);
+            -1
+          },
+        };
       }
-      named
-    },
+    }
+    named
   },
   Generic(name, args) => match (name) {
     "Array" when (args.len() == 1) => H.arrayType(checkType(args[0])),
@@ -4414,9 +4399,8 @@ let _bound = fn(bound: Bytes): I32 {
  * enclosing generic function does not count, so a nested one may hide it. */
 let _isTypeName = fn(name: Bytes): Bool {
   match (name) {
-    "I32", "I64", "Bool", "Bytes", "Dynamic", "Null", "Array", "List", "Tuple", "Atom" => true,
-    "I8", "I16", "U8", "U16", "U32", "U64", "F16", "F32", "F64" => true,
-    _ => scopedType(name) >= 0,
+    "Array", "List", "Tuple", "Atom" => true,
+    _ => (H.builtinType(name) >= 0) || (scopedType(name) >= 0),
   }
 };
 
@@ -4986,13 +4970,14 @@ export let poisonDeclared = fn(statement: Stmt, local: Bool): Bool {
  * @param barrier  `_barrier` in the block
  * @param tries  `_tries` in the block
  * @param mark  the length of `_nameIds` before the statement
- * @param last  whether nothing follows in a block that gives a value; the failed statement is
- *   then taken to end every path, so that the block is not taken to fall through without one
- * @return a statement to stand for it; a `Throw` when `last`, otherwise an empty `Block`
+ * @param leaves  whether the failed statement is taken to end every path, so that its block is not
+ *   taken to fall through without a value; a `throw` or a `return` in a function does, and so does
+ *   whatever comes last in a block that gives a value
+ * @return a statement to stand for it; a `Throw` when `leaves`, otherwise an empty `Block`
  * @throws `error` again if it ends the check */
 let _recoverStatement = fn(
   error: Dynamic, syntax: Syntax, scopeStart: I32, loops: I32, barrier: Bytes, tries: I32,
-  mark: I32, last: Bool
+  mark: I32, leaves: Bool
 ): I32 {
   recover(error);
   _popTo(mark);
@@ -5001,7 +4986,7 @@ let _recoverStatement = fn(
   _loops = loops;
   _barrier = barrier;
   _tries = tries;
-  last ? _unary(Op.Throw, 0, _leaf(Op.Null, H.TYPE_NULL, 0)) : H.opNode(Op.Block, 0, [])
+  leaves ? _unary(Op.Throw, 0, _leaf(Op.Null, H.TYPE_NULL, 0)) : H.opNode(Op.Block, 0, [])
 };
 
 /** Checks whether `expr` gives no value wherever it is: a block without a tail, an `if` whose
@@ -5017,17 +5002,20 @@ let _valueless = fn(expr: AstExpr): Bool {
 };
 
 /** Checks a block's statements and then its tail in a scope of their own, and builds the
- * `Block`. What its statements learn about narrowing ends with it. A tail after a statement that
- * ends every path never runs, but is still checked. A statement or value block drops it; a value
- * block that ends every path gives no value, so it joins with any type (`joinBranches`). A
- * function's result keeps it, so a placeholder such as `{ throw e; null }` still gives a function
- * its result type. A function body that can fall through ends in a null result.
+ * `Block`. What its statements learn about narrowing ends with it, unless `keep`. A tail after a
+ * statement that ends every path never runs, but is still checked. A statement or value block
+ * drops it; a value block that ends every path gives no value, so it joins with any type
+ * (`joinBranches`). A function's result keeps it, so a placeholder such as `{ throw e; null }`
+ * still gives a function its result type. A function body that can fall through ends in a null
+ * result.
  * @param prefix  nodes that come first in the block, such as a match arm's bindings
  * @param statements  the statements, children of the current syntax from `first` on
  * @param tail  the tail, the child after them, or null
  * @param first  the child index of the first statement
  * @param expected  the type the context requires, or -1
  * @param tailKind  what the tail is for
+ * @param keep  whether what is known at its end about locals declared before it stays known, for
+ *   a construct that joins the paths through its blocks, as a statement `if` or a `try` does
  * @return the `Block` node, whose `aux` is 1 when it ends in a tail
  * @throws a located error for a statement after one that ends every path */
 let _checkBlockBody = fn(
@@ -5036,7 +5024,8 @@ let _checkBlockBody = fn(
   tail: ?AstExpr,
   first: I32,
   expected: I32,
-  tailKind: Tail
+  tailKind: Tail,
+  keep: Bool
 ): I32 {
   let isResult = tailKind == Tail.Result;
   let isStatement = tailKind == Tail.Statement;
@@ -5045,6 +5034,7 @@ let _checkBlockBody = fn(
   let outerStart = _scopeStart;
   _scopeStart = isResult ? 0 : _nameIds.len();
   let before = narrowings();
+  let firstBinding = _nextBinding;
 
   let children = prefix;
   let ends = false;
@@ -5068,8 +5058,12 @@ let _checkBlockBody = fn(
       ends = H.endsPath(statement);
       children.push(statement);
     } catch (e) {
-      let last = !isStatement && (i + 1 == statements.len()) && (tail == null);
-      let recovered = _recoverStatement(e, syntax, scope, loops, barrier, tries, mark, last);
+      let leaves = match (stmt) {
+        Throw(_) => true,
+        Return(_) when (_frames.len() != 0) => true,
+        _ => !isStatement && (i + 1 == statements.len()) && (tail == null),
+      };
+      let recovered = _recoverStatement(e, syntax, scope, loops, barrier, tries, mark, leaves);
       poisonDeclared(stmt, true);
       ends = H.endsPath(recovered);
       children.push(recovered);
@@ -5132,7 +5126,7 @@ let _checkBlockBody = fn(
 
   _popTo(_scopeStart);
   _scopeStart = outerStart;
-  keepNarrowings(before);
+  if (keep) { forgetFrom(firstBinding); } else { keepNarrowings(before); }
   H.node(Op.Block, ty, 0, hasTail ? 1 : 0, children)
 };
 
@@ -5197,13 +5191,14 @@ export let checkArm = fn(
 ): I32 {
   let (mark, prefix) = declareNames(names, values);
   let block = _checkBlockBody(
-    prefix, statements, tail, first, expected, statement ? Tail.Statement : Tail.Value
+    prefix, statements, tail, first, expected, statement ? Tail.Statement : Tail.Value, false
   );
   _popTo(mark);
   block
 };
 
-/** Checks a statement block, such as a branch of a statement `if`, whose tail is discarded.
+/** Checks a statement block, such as a branch of a statement `if`, whose tail is discarded. What
+ * is known at its end is known after it, where it falls through.
  * @param branch  the block
  * @param index  its child index in the current syntax
  * @return the `Block` node */
@@ -5212,7 +5207,7 @@ let _checkBranch = fn(branch: AstExpr, index: I32): I32 {
 
   let block = match (branch) {
     BlockExpr({ statements, tail }) =>
-      _checkBlockBody([], statements, tail, 0, -1, Tail.Statement),
+      _checkBlockBody([], statements, tail, 0, -1, Tail.Statement, true),
     // The parser makes each branch a block, and `checkEffect` passes only blocks.
     _ => {
       internalError("statement block expected");
@@ -5269,7 +5264,7 @@ let _checkIfStatement = fn(condition: AstExpr, thenBranch: AstExpr, elseBranch: 
 
 /** Checks `branch`, syntax child 1, as the then branch of an `if`, in which the names that the
  * condition binds are declared from the values that `reads` makes.
- * @param statement  whether the `if` is a statement */
+ * @param statement  whether the `if` is a statement, whose branch keeps what it learns */
 let _checkThen = fn(
   branch: AstExpr, names: Array<Bytes>, reads: () -> Array<I32>, expected: I32, statement: Bool
 ): I32 {
@@ -5279,8 +5274,13 @@ let _checkThen = fn(
   let outer = enterSyntax(syntaxChild(1));
 
   let block = match (branch) {
-    BlockExpr({ statements, tail }) =>
-      checkArm(names, reads(), statements, tail, 0, expected, statement),
+    BlockExpr({ statements, tail }) => {
+      let (mark, prefix) = declareNames(names, reads());
+      let tailKind = statement ? Tail.Statement : Tail.Value;
+      let block = _checkBlockBody(prefix, statements, tail, 0, expected, tailKind, statement);
+      endNames(mark);
+      block
+    },
     _ => {
       internalError("a block expected after a `let` test");
       -1
@@ -5310,7 +5310,7 @@ let _checkTry = fn(
   let before = narrowings();
   let mark = assignmentMark();
   _tries++;
-  let checkedBody = _checkBlockBody([], body.statements, body.tail, 0, expected, tailKind);
+  let checkedBody = _checkBlockBody([], body.statements, body.tail, 0, expected, tailKind, true);
 
   if (!statement && (body.tail == null) && !H.endsPath(checkedBody)) {
     throw coded(E0410, "a try used as a value needs a value at the end of its body");
@@ -5324,7 +5324,7 @@ let _checkTry = fn(
   let binding = catchName == null ? -1 : _declare(catchName, H.TYPE_DYNAMIC, false);
   let first = body.statements.len() + (body.tail == null ? 0 : 1);
   let checkedHandler =
-    _checkBlockBody([], handler.statements, handler.tail, first, expected, tailKind);
+    _checkBlockBody([], handler.statements, handler.tail, first, expected, tailKind, true);
 
   if (!statement && (handler.tail == null) && !H.endsPath(checkedHandler)) {
     throw coded(E0410, "a try used as a value needs a value at the end of its catch");
@@ -5558,7 +5558,7 @@ export let checkFor = fn(index: ?Pattern, item: Pattern, items: AstExpr, body: A
   }
 
   _loops++;
-  let checkedBody = _checkBlockBody(prefix, body, null, 1, -1, Tail.Statement);
+  let checkedBody = _checkBlockBody(prefix, body, null, 1, -1, Tail.Statement, false);
   _loops--;
   leaveLoop(before, assigned);
   _popTo(mark);
@@ -5587,7 +5587,7 @@ export let checkDoWhile = fn(body: Array<Stmt>, condition: AstExpr): I32 {
   let mark = assignmentMark();
   enterLoop();
   _loops++;
-  let checkedBody = _checkBlockBody([], body, null, 0, -1, Tail.Statement);
+  let checkedBody = _checkBlockBody([], body, null, 0, -1, Tail.Statement, false);
   _loops--;
   let checkedCondition = -1;
 
@@ -5739,7 +5739,7 @@ let _checkFunction = fn(index: I32, body: AstBlock, syntax: Syntax): Array<I32> 
     }
     let first = paramNames.len() - receivers;
     let { statements, tail } = body;
-    let checked = _checkBlockBody([], statements, tail, first, -1, Tail.Result);
+    let checked = _checkBlockBody([], statements, tail, first, -1, Tail.Result, false);
     // A function that never returns, but throws, returns Null.
     if (_result < 0) { _result = H.TYPE_NULL; }
     // A body that failed may not have given every result, so its inferred type is doubted.
@@ -6248,7 +6248,7 @@ let _checkFunctionLiteral = fn(
  * @param expected  the type the context requires, or -1
  * @return the `Block` node, typed by its tail */
 let _checkBlock = fn(statements: Array<Stmt>, tail: Null<AstExpr>, expected: I32): I32 {
-  _checkBlockBody([], statements, tail, 0, expected, Tail.Value)
+  _checkBlockBody([], statements, tail, 0, expected, Tail.Value, false)
 };
 
 /** Starts checking a program; resets the HIR, narrowing and the checker's program-wide tables.

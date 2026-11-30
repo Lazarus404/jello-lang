@@ -199,8 +199,11 @@ let _add = fn(name: Bytes, binding: Binding, imported: Bool) {
 
 /** Adds the type name `name`, naming HIR type `ty`, to the current module.
  * @param imported  whether an import adds it
- * @throws a located error if the module already records the name */
+ * @throws a located error if the module already records the name, or a builtin type has it */
 let _addType = fn(name: Bytes, ty: I32, imported: Bool) {
+  if (H.builtinType(name) >= 0) {
+    throw coded(E0302, `a type cannot take the name ${name}, which a builtin type has`);
+  }
   _record(name, true, _types.len(), Binding.Unbound, imported);
   _types.push(ty);
   null

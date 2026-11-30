@@ -21,7 +21,7 @@ import type {
 import { BitValueKind, integerValue } from frontend.syntax.Ast;
 import { placeSegments, segmentCode } from frontend.semantics.Bits;
 import { E0104, E0302, E0605, E0804, coded } from support.Codes;
-import { checkFields, defineEnums } from frontend.semantics.Enums;
+import { checkFields, defineEnums, rejectDuplicateFields } from frontend.semantics.Enums;
 import {
   declareAbstract, declareEnum, declareGenericEnum, declareGenericPrototype, declareGenericRecord,
   declareLayout, declarePrototype, declareRecord, defineVariants, enumParams, isParametric,
@@ -114,11 +114,7 @@ let _later = fn(name: Bytes): I32 {
  * which is current.
  * @throws a located error if a field is declared twice */
 let _defineRecord = fn(name: Bytes, names: Array<Bytes>, types: Array<I32>) {
-  for (f, field in names) {
-    if (names.indexOf(field) < f) {
-      throw coded(E0302, `duplicate field ${field} of ${name}`);
-    }
-  }
+  rejectDuplicateFields(names, name);
   defineVariants(scopedType(name), [name], [names], [types]);
   null
 };
@@ -280,13 +276,32 @@ export let prototypeNames = fn(statements: Array<Stmt>): Array<Bytes> {
   names
 };
 
+/** Rejects a generic type that the top-level statement `index`, `statement`, declares with the
+ * name `Array`, `List` or `Tuple`, which with type arguments always name the builtin.
+ * @throws a located error for such a declaration */
+let _rejectGenericBuiltin = fn(index: I32, statement: Stmt): Bool {
+  match (statement) {
+    Enum(_, name, params, _), Typedef(_, name, params, _), Prototype(_, name, params, _) => {
+      let builtin = match (name) { "Array", "List", "Tuple" => true, _ => false };
+
+      if (builtin && (params.len() != 0)) {
+        enterSyntax(syntaxChild(index));
+        throw coded(E0302, `a type cannot take the name ${name}, which a builtin type has`);
+      }
+    },
+    _ => null,
+  };
+  true
+};
+
 /** Declares the enums and typedefs among a module's top-level statements, with the module's
  * syntax current; each is checked at its statement's syntax.
  * @param statements  the module's top-level statements
  * @param module  the module's index
  * @param opened  whether private types are also recorded, for private imports
- * @throws a located error if a type name is declared twice, a bytes layout or an abstract type
- *   is generic, or a bytes layout misplaces a segment (see `Bits.placeSegments`) */
+ * @throws a located error if a type name is declared twice or is a builtin type's, a bytes layout
+ *   or an abstract type is generic, or a bytes layout misplaces a segment (see
+ *   `Bits.placeSegments`) */
 export let declareTypes = fn(statements: Array<Stmt>, module: I32, opened: Bool): Bool {
   _statements = statements;
   _module = module;
@@ -297,6 +312,8 @@ export let declareTypes = fn(statements: Array<Stmt>, module: I32, opened: Bool)
   _prototypeNames = prototypeNames(statements);
 
   for (i, statement in statements) {
+    _rejectGenericBuiltin(i, statement);
+
     match (statement) {
       Enum(exported, name, typeParams, _) => {
         let parent = enterSyntax(syntaxChild(i));

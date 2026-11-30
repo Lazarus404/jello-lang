@@ -1,0 +1,12 @@
+// expect: 12345
+// What a block learns holds after it where every path past it learnt it: after
+// a nested block, after an if (or an if let) whose branches both leave on null,
+// and after a try, statement or value, whose catch leaves. Such reads compile to
+// unchecked unwraps.
+let keep = fn(text: Bytes): I32 { text.len() };
+let nested = fn(x: ?Bytes): I32 { { if (x == null) { return 0; } } keep(x) };
+let both = fn(x: ?Bytes, c: Bool): I32 { if (c) { if (x == null) { return 0; } } else { if (x == null) { return 1; } } keep(x) };
+let tried = fn(x: ?Bytes): I32 { try { if (x == null) { return 0; } } catch { return 9; } keep(x) };
+let tested = fn(x: ?Bytes, xs: Array<I32>): I32 { if (let [_] = xs) { if (x == null) { return 0; } } else { if (x == null) { return 1; } } keep(x) };
+let valued = fn(x: ?Bytes): I32 { let n = try { if (x == null) { return 0; } 0 } catch { return 9; }; keep(x) + n };
+nested("a") * 10000 + both("ab", true) * 1000 + tried("abc") * 100 + tested("abcd", [7]) * 10 + valued("abcde")

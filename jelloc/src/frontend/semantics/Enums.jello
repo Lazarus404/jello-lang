@@ -47,6 +47,16 @@ import {
   widened
 } from frontend.semantics.TypeCheck;
 
+/** Checks that no two of a record's or an enum variant's fields, `names`, share a name.
+ * @param owner  the record's name, or the variant's, as `E.V`
+ * @throws a located error naming the first field declared twice */
+export let rejectDuplicateFields = fn(names: Array<Bytes>, owner: Bytes): Bool {
+  for (f, field in names) {
+    if (names.indexOf(field) < f) { throw coded(E0302, `duplicate field ${field} of ${owner}`); }
+  }
+  true
+};
+
 /** Checks the fields of an enum variant or a record, with its type parameters in scope.
  * @return the fields' names and types */
 export let checkFields = fn(fields: Array<StructField>): Tuple<Array<Bytes>, Array<I32>> {
@@ -61,7 +71,7 @@ export let checkFields = fn(fields: Array<StructField>): Tuple<Array<Bytes>, Arr
 };
 
 /** Defines the variants of the enum `name`, declared by statement `index`, at its syntax.
- * @throws a located error if it declares the same variant twice */
+ * @throws a located error if it declares the same variant, or a variant's field, twice */
 let _defineEnum = fn(index: I32, name: Bytes, constructors: Array<EnumConstructor>): Null {
   let parent = enterSyntax(syntaxChild(index));
   // A generic enum's fields may name its type parameters.
@@ -77,6 +87,7 @@ let _defineEnum = fn(index: I32, name: Bytes, constructors: Array<EnumConstructo
       throw coded(E0302, `duplicate variant ${variant} of ${name}`);
     }
     let (fieldName, fieldType) = checkFields(fields);
+    rejectDuplicateFields(fieldName, `${name}.${variant}`);
     names.push(variant);
     fieldNames.push(fieldName);
     fieldTypes.push(fieldType);

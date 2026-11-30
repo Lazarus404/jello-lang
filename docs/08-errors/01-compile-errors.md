@@ -224,7 +224,8 @@ Array.contains(a, x) }`.
 
 A name is declared twice where it must be unique: two locals of one scope, two
 top-level names of a module, two parameters, type parameters, fields or
-variants, or a method that shares its name with a field. Rename one.
+variants, or a method that shares its name with a field, or a type takes the
+name of a builtin type, such as I32, which would hide it. Rename one.
 
 ## E0303: an assignment to something immutable
 

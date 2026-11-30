@@ -1,7 +1,7 @@
 # Not Yet Implemented
 
 This list records language forms that the compiler or documentation explicitly describes as not
-supported yet.
+supported yet. The last section records compiler bugs and oddities found while checking JellyBaby (new book compiler) against `jelloc`.
 
 ## Expressions and calls
 
@@ -26,3 +26,13 @@ supported yet.
 
 - Allow a name introduced by `load` to be called directly. It currently requires an intermediate typed function binding (`docs/05-modules.md:296`).
 - Allow typed native bindings to be assigned, passed, or stored as function values. They can currently only be called; wrapping one in a Jello function is the documented workaround (`docs/05-modules.md:305`).
+
+## Bugs and oddities
+
+- Release the compiler fixes below. They are in the sources and the committed seed, but not in a release.
+  - A top-level statement after `throw` or after `while (true) { }` crashed with `internal error: invalid HIR` (exit 3). It now gives E0701 `unreachable statement`, as it already did inside a function.
+  - `{ break; 1 } == { break; 2 }` trapped `BOUNDS`. It now gives E0500 `cannot compare Null with Null`.
+  - A failed `return` or `throw` now ends its path, as a valid one does, so `try { throw 5; } catch (e) { return e + 1; }` no longer also reports `function can fall through without a value of type I32 [E0400]` at `fn`.
+  - Duplicate field names in an enum case (E0302) and an empty enum (E0100) are now rejected, as is a type, declared or imported under an alias, that takes a builtin scalar's name such as `I32`, or a generic type named `Array`, `List` or `Tuple` (E0302). A non-generic `Array`, `List`, `Atom` or `ByteBuffer` may still be declared, since the declared type hides the builtin.
+  - What a block learns about null now holds after it where every path past it learnt it: after a block statement, after a statement `if` (or `if let`) whose branches both learnt it, and after a `try` whose catch leaves. Reads there compile to `unwrap.known` instead of a checked `unwrap`.
+- Bring JellyBaby in line after the release. Its corpus runs the installed `jelloc`, so these wait for it: add `0815-compare-no-values` (`3:11: cannot compare Null with Null [E0500]`); end the path at a failed `return` or `throw`, which changes `1614-return-in-catch`; reject the declarations above; and keep narrowings past blocks, which changes its `--hir` output to match.

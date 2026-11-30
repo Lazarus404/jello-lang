@@ -87,7 +87,10 @@ A local is narrowed:
 - after an `if (x == null)` whose branch always leaves, by `return`, `throw`, `break` or
   `continue`;
 - in the right operand of `&&` after `x != null`, and in a loop body under `while (x != null)`;
-- after it is assigned a value that is not null.
+- after it is assigned a value that is not null;
+- after a block statement, a statement `if` or a `try` that narrows it on every path past it: an
+  `if` whose branches both narrow it, or a `try` whose body narrows it and whose catch always
+  leaves.
 
 Assigning a value that may be null to a narrowed local forgets the narrowing, as does an assignment
 in code that may or may not run, such as one branch of an `if`, from the point where the two paths

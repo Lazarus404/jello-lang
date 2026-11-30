@@ -5,10 +5,10 @@ package frontend.semantics;
  * point `frontend.semantics.TypeCheck` has reached. The checker visits code in evaluation order,
  * so an assignment to a local updates what is known from then on. Code that may not run, such as a
  * branch, restores what was known before it, keeping only what it did not forget; what it learns
- * does not outlive it, and what it forgets stays lost. A narrowing is encoded as `binding * 2 + 1`
- * for a mutable binding and `binding * 2` for an immutable one. Lookups scan the known narrowings
- * linearly. A call may run a closure that assigns a local, so `ir.Lower` checks a narrowed local
- * that a closure assigns where it is used. */
+ * outlives it only where every path past it learnt it, and what it forgets stays lost. A
+ * narrowing is encoded as `binding * 2 + 1` for a mutable binding and `binding * 2` for an
+ * immutable one. Lookups scan the known narrowings linearly. A call may run a closure that assigns
+ * a local, so `ir.Lower` checks a narrowed local that a closure assigns where it is used. */
 
 // The narrowings known at the current point, encoded as above, in no particular order.
 let _known = Array.new<I32>(0);
@@ -75,6 +75,18 @@ export let narrowings = fn(): Array<I32> { _copy(_known) };
  * function body. */
 export let setNarrowings = fn(known: Array<I32>): Bool {
   _known = _copy(known);
+  true
+};
+
+/** Forgets the narrowings of the bindings numbered `first` or later, such as the locals of a
+ * block that has ended; binding IDs are given in order. */
+export let forgetFrom = fn(first: I32): Bool {
+  let kept = Array.new<I32>(0);
+
+  for (narrowing in _known) {
+    if (narrowing / 2 < first) { kept.push(narrowing); }
+  }
+  _known = kept;
   true
 };
 
