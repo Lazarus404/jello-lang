@@ -395,9 +395,9 @@ let _directFields = Array.new<I32>(0);
  * functions around it, though closures inside it may capture its own locals. */
 let _captureFloor = 0;
 
-// A generic call whose instance `instantiateTemplates` checks.
+// A generic call or function value whose instance `instantiateTemplates` checks.
 typedef PendingCall = {
-  // The `Call` node.
+  // The `Call` or `FunctionRef` node.
   let call: I32;
   // Its template index.
   let template: I32;
@@ -3228,6 +3228,36 @@ let _checkGenericCall = fn(
   made
 };
 
+// Checks a generic function with explicit type arguments as a function value.
+let _genericFunctionValue = fn(t: I32, name: Bytes, typeArgs: Array<AstType>): I32 {
+  _checkTemplate(t, false);
+  let template = _templates[t];
+  let (types, ty, _) = _instanceType(
+    template.params, _functions[template.checker].ty, name, typeArgs, -1, -1
+  );
+  checkTypeArgs(template.params, name, types);
+  let value = _leaf(Op.FunctionRef, ty, 0);
+
+  if (!_templateBody) {
+    _pending.push({ call: value, template: t, types, depth: _instanceDepth + 1, need: _needHere() });
+  }
+  value
+};
+
+// Checks `f<T>` or `M.f<T>` as a specialized generic function value.
+let _typeAppliedValue = fn(base: AstExpr, typeArgs: Array<AstType>): I32 {
+  let (binding, name) = match (base) {
+    Variable(found) => (_moduleBinding(found), found),
+    Member(Variable(space), found) when (_isNamespace(space)) =>
+      (_inNamespace(space, found), `${space}.${found}`),
+    _ => (Binding.Unbound, ""),
+  };
+  let local = match (base) { Variable(found) => _localTemplate(found), _ => -1 };
+  let t = local >= 0 ? local : match (binding) { Template(found) => found, _ => -1 };
+  if (t >= 0) { return _genericFunctionValue(t, name, typeArgs); }
+  throw coded(E0402, "only a generic function takes type arguments");
+};
+
 /** Finds the generic method `name` that a value of the prototype type `ty` finds; its prototype's
  * own, or one of a prototype it delegates to. A method that is not generic, found first, hides it.
  * @return its template index and the prototype type that declares it, or -1 and -1 */
@@ -3954,6 +3984,7 @@ let _checkExpr = fn(expr: AstExpr, syntax: Syntax, expected: I32): I32 {
       checkTypeArgs(H.enumParams(named), H.typeName(named), args);
       prototypeValue(_heldFields(H.appliedType(named, args)))
     },
+    TypeApply(base, types) => _typeAppliedValue(base, types),
     Topic => _checkVariable("%"),
     Pipe(value, body, topic) => _checkPipe(value, body, topic, expected),
     Coalesce(value, fallback) => _checkCoalesce(value, fallback, expected),
@@ -6054,8 +6085,9 @@ let _settleTypeArgs = fn(types: Array<I32>, params: Array<I32>, name: Bytes) {
   null
 };
 
-/** Checks the instances that generic calls need, each once, after every module is checked, and
- * makes each call's callee its instance. A type argument that only unsuffixed literals typed
+/** Checks the instances that generic calls and function values need, each once, after every module
+ * is checked, and makes each node name its instance. A type argument that only unsuffixed literals
+ * typed
  * defaults to I32. The calls in an instance queue more instances, which are checked in turn.
  * @throws a located error if a type argument cannot be inferred or does not meet its bounds */
 export let instantiateTemplates = fn(): Bool {

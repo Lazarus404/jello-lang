@@ -170,6 +170,18 @@ let wide = id<I64>(1);
 wide << 32
 ```
 
+Applied to a generic function without a call, the same syntax selects one instance as a function
+value. That value can be stored, passed or returned like any other function:
+
+```jello
+// expect: 7
+let id<T> = fn(x: T): T { x };
+let number = id<I32>;
+number(7)
+```
+
+The unapplied generic name has no single function type, so `let f = id;` remains an error.
+
 The same syntax gives the element type of built-in constructors and the type arguments of a
 generic enum or prototype:
 

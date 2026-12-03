@@ -367,9 +367,10 @@ The value called is not a function. Check what the name is bound to.
 
 ## E0602: a name that is not a value
 
-A generic function, a native and an assertion can only be called, and a module
-namespace only named through, as `M.x`. A generic prototype is a value with its
-type arguments, `P<I32>`.
+A generic function name alone is not a value; apply type arguments to select a
+function value, as `f<I32>`. A native and an assertion can only be called, and a
+module namespace only named through, as `M.x`. A generic prototype is a value
+with its type arguments, `P<I32>`.
 
 ## E0603: an invalid parameter default
 

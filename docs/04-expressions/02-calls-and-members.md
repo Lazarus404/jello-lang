@@ -96,7 +96,7 @@ let chosen = double;
 Std.string(apply(chosen, 4))
 ```
 
-A generic function is not a value, because it has no single type; it can only be called.
+A generic function name alone is not a value, because it has no single type.
 
 ```jello
 // error: 3:9: id is generic, so it can only be called [E0602]
@@ -105,8 +105,15 @@ let f = id;
 1
 ```
 
-To pass one instance of it, wrap the call in a function of the type you need, such as
-`fn(x: I32): I32 { id(x) }`.
+Apply type arguments without calling it to select an instance as a function value:
+
+```jello
+// expect: 8
+let id<T> = fn(value: T): T { value };
+let number = id<I32>;
+let apply = fn(f: (I32) -> I32, value: I32): I32 { f(value) };
+apply(number, 8)
+```
 
 A prototype's method read without a call, as `o.m`, is a function that takes the receiver as its
 first parameter; see [Objects and prototypes](03-objects-and-prototypes.md#methods-as-values).

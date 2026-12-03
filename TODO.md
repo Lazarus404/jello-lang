@@ -7,14 +7,11 @@ supported yet. The last section records compiler bugs and oddities found while c
 
 - Implement `await` expressions. The parser accepts them, but semantic checking reports `E0900` (`jelloc/tests/e2e/programs/diagnostics/unsupported_await.jello`).
 - Support spread arguments in calls such as `Math.max(...values)`. They currently report `a spread here is not supported yet` (`jelloc/tests/e2e/programs/spread/builtin.jello`).
-- Support type application outside a call. Semantic checking currently reports `E0900` (`jelloc/src/frontend/semantics/TypeCheck.jello:3809`).
 - Support `with` where it appears in an expression context. Semantic checking currently reports `E0900` (`jelloc/src/frontend/semantics/TypeCheck.jello:3811`).
 
 ## Assignment and aggregates
 
-- Support assignment through a member followed by an index, for example `o.items[1] = value` (`jelloc/itests/syntax/index_assign_member.jello`).
 - Support spread fields in `bytes-layout` values passed to `.pack` (`jelloc/itests/typedef/bytes_layout_pack_spread.jello`).
-- Add the remaining compound assignment operators. Only `+=`, `-=`, `*=`, and `/=` are currently accepted; `%=` is explicitly rejected (`jelloc/itests/syntax/unsupported_compound.jello`).
 
 ## Patterns and declarations
 
