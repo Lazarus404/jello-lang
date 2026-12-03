@@ -13,11 +13,6 @@ supported yet. The last section records compiler bugs and oddities found while c
 
 - Support spread fields in `bytes-layout` values passed to `.pack` (`jelloc/itests/typedef/bytes_layout_pack_spread.jello`).
 
-## Patterns and declarations
-
-- Support regexp patterns in `with` clauses (`jelloc/itests/with/regexp_in_clause.jello`).
-- Support exported generic prototypes. They currently desugar to an unsupported exported templated binding (`jelloc/itests/prototype/export_generic.jello`).
-
 ## Native functions
 
 - Allow a name introduced by `load` to be called directly. It currently requires an intermediate typed function binding (`docs/05-modules.md:296`).
