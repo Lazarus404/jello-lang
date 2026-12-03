@@ -284,6 +284,7 @@ let _record = fn(entries: Array<ObjectEntry>, ty: I32): I32 {
 
   let statements = Array.new<I32>(0);
   let spread = -1;
+  let spreadType = -1;
 
   for (i, entry in entries) {
     match (entry) {
@@ -292,14 +293,16 @@ let _record = fn(entries: Array<ObjectEntry>, ty: I32): I32 {
           enterSyntax(syntaxChild(i));
           throw coded(E0801, "a spread must be the first entry of a record literal");
         }
-        let source = checkPresentAs(value, 0, ty);
+        let source = checkPresentAs(value, 0, H.isLayout(ty) ? -1 : ty);
 
-        if (!H.unify(H.typeOf(source), ty)) {
+        if (!H.unify(H.typeOf(source), ty)
+          && (!H.isLayout(ty) || (H.typeOf(source) != H.TYPE_OBJECT))) {
           enterSyntax(syntaxChild(0));
           let spreading = `cannot spread ${H.typeName(H.typeOf(source))}`;
           throw coded(E0801, `${spreading} into a record literal of ${H.typeName(ty)}`);
         }
         spread = hideValue(statements, "spread", source);
+        spreadType = H.typeOf(source);
       },
       Field(name, value) => {
         let field = fields[i];
@@ -336,7 +339,9 @@ let _record = fn(entries: Array<ObjectEntry>, ty: I32): I32 {
         let missing = `is missing field ${H.fieldName(ty, 0, i)}`;
         throw coded(E0801, `the record literal of ${H.typeName(ty)} ${missing}`);
       }
-      values[i] = _readField(H.local(spread, ty), i);
+      values[i] = spreadType == H.TYPE_OBJECT
+        ? readTyped(H.local(spread, spreadType), namedKey(H.fieldName(ty, 0, i)), H.fieldType(ty, 0, i))
+        : _readField(H.local(spread, ty), i);
     }
   }
   let record = H.opNode(Op.Tuple, ty, values);

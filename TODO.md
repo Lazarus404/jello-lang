@@ -11,7 +11,6 @@ supported yet. The last section records compiler bugs and oddities found while c
 
 ## Assignment and aggregates
 
-- Support spread fields in `bytes-layout` values passed to `.pack` (`jelloc/itests/typedef/bytes_layout_pack_spread.jello`).
 
 ## Native functions
 
