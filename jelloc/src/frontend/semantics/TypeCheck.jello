@@ -5118,9 +5118,12 @@ let _checkBlockBody = fn(
   if ((tailKind == Tail.Value) && ends) { ty = H.noValueType(expected); }
 
   if (isResult && !hasTail && !ends) {
-    // A function returning Null may end without a value.
-    children.push(_nullResult("function can fall through without a value of type "));
-    ty = H.TYPE_NULL;
+    // A function returning Null or Null<T> may end without a value.
+    let result = !_resultInferred && H.isKind(H.resolve(_result), Kind.Null)
+      ? _leaf(Op.Null, H.resolve(_result), 0)
+      : _nullResult("function can fall through without a value of type ");
+    children.push(result);
+    ty = H.typeOf(result);
     hasTail = true;
   }
 
