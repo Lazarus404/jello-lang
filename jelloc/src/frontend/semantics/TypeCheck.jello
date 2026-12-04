@@ -2647,6 +2647,33 @@ let _spreadElements = fn(array: I32, index: I32, element: I32) {
   null
 };
 
+// Converts a numeric spread array to `Array<element>`, preserving its order.
+let _numericSpread = fn(array: I32, index: I32, element: I32, statements: Array<I32>): I32 {
+  let actual = H.resolve(H.innerOf(H.typeOf(array)));
+
+  if (!(H.isInteger(actual) || H.isFloatType(actual))
+    || !(H.isInteger(element) || H.isFloatType(element))) {
+    _spreadElements(array, index, element);
+    return array;
+  }
+  let sourceType = H.typeOf(array);
+  let source = hideValue(statements, "spread", array);
+  let length = H.opNode(Op.ArrayLen, H.TYPE_I32, [H.local(source, sourceType)]);
+  let output = newBinding();
+  let at = newBinding();
+  statements.push(H.declareBinding(Op.Let, output, "spread.converted", H.opNode(Op.ArrayNew, H.arrayType(element), [length])));
+  statements.push(H.declareBinding(Op.Let, at, "spread.index", _leaf(Op.I32, H.TYPE_I32, 0)));
+  let indexRead = fn(): I32 { H.local(at, H.TYPE_I32) };
+  let more = H.opNode(Op.Lt, H.TYPE_BOOL, [indexRead(), H.opNode(Op.ArrayLen, H.TYPE_I32, [H.local(source, sourceType)])]);
+  let read = H.opNode(Op.ArrayGet, actual, [H.local(source, sourceType), indexRead()]);
+  let converted = actual == element ? read : H.opNode(Op.Convert, element, [read]);
+  let set = H.opNode(Op.ArraySet, element, [H.local(output, H.arrayType(element)), indexRead(), converted]);
+  let next = H.opNode(Op.Add, H.TYPE_I32, [indexRead(), _leaf(Op.I32, H.TYPE_I32, 1)]);
+  let step = H.node(Op.Assign, H.TYPE_I32, at, 0, [next]);
+  statements.push(H.opNode(Op.While, 0, [more, H.opNode(Op.Block, 0, [H.opNode(Op.Expression, 0, [set])]), H.opNode(Op.Block, 0, [H.opNode(Op.Expression, 0, [step])])]));
+  H.local(output, H.arrayType(element))
+};
+
 /** Checks the spread `...operand`, syntax child `index`, as an array of `element`, or of its own
  * element type when `element` is -1 (see `_spreadElements`).
  * @return the checked array
@@ -2783,7 +2810,7 @@ let _omitted = fn(
  *   tuple nor an array; an argument of the wrong type is recorded */
 let _spreadArguments = fn(
   function: I32, args: Array<AstExpr>, children: Array<I32>, name: Bytes, index: I32, receiver: I32,
-  statements: Array<I32>
+  statements: Array<I32>, numeric: Bool
 ): Array<I32> {
   let fixed = H.typeArgCount(function);
   let element = -1;
@@ -2822,7 +2849,8 @@ let _spreadArguments = fn(
           items = tupleFields(spread, i + 1, statements);
         } else {
           if ((element < 0) || (values.len() - base < required)) { throw _wrongCount(name); }
-          _spreadElements(spread, i + 1, element);
+          spread = numeric ? _numericSpread(spread, i + 1, element, statements) : spread;
+          if (!numeric) { _spreadElements(spread, i + 1, element); }
           _omitted(function, index, values.len() - base, required, fixed, values);
 
           if (run.len() > 0) {
@@ -2844,6 +2872,11 @@ let _spreadArguments = fn(
       let expected = at < fixed ? H.slotType(H.typeArg(function, at)) : element;
       let arg = items.len() > 0 ? _coerceAt(items[j], expected, i + 1)
         : _checkExpr(expr, syntaxChild(i + 1), expected);
+      let actual = H.resolve(H.typeOf(arg));
+
+      if (numeric && (H.isInteger(actual) || H.isFloatType(actual)) && (actual != expected)) {
+        arg = H.opNode(Op.Convert, expected, [arg]);
+      }
       arg = widened(arg, widths[param]);
 
       if (!H.unify(H.typeOf(arg), expected)) {
@@ -2861,6 +2894,22 @@ let _spreadArguments = fn(
   _omitted(function, index, values.len() - base, required, fixed, values);
   if (element >= 0) { values.push(joinArrays(parts, run, H.arrayType(element))); }
   values
+};
+
+/** Checks `args` as one `element...` parameter and returns its array. Numeric spread arrays may
+ * convert their elements when `numeric`; ordinary variadic calls keep exact element types. */
+export let checkRestArguments = fn(
+  args: Array<AstExpr>, element: I32, name: Bytes, numeric: Bool
+): I32 {
+  let function = H.functionType([H.restType(element)], H.TYPE_NULL);
+
+  if (!hasSpread(args) && !numeric) {
+    return _arguments(function, args, [], name, -1, -1)[0];
+  }
+  let statements = Array.new<I32>(0);
+  let values = _spreadArguments(function, args, [], name, -1, -1, statements, numeric);
+  statements.push(values[0]);
+  H.node(Op.Block, H.arrayType(element), 0, 1, statements)
 };
 
 /** Returns a method call's checked receiver as the first argument of the function type
@@ -2980,7 +3029,7 @@ let _call = fn(
   let statements = Array.new<I32>(0);
   statements.push(H.node(
     op, H.innerOf(ty), value, 0,
-    _spreadArguments(ty, args, children, name, index, receiver, statements)
+    _spreadArguments(ty, args, children, name, index, receiver, statements, false)
   ));
   H.node(Op.Block, H.innerOf(ty), 0, 1, statements)
 };

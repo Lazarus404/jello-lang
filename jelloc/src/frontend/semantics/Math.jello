@@ -12,10 +12,11 @@ import type { Expr as AstExpr } from frontend.syntax.Ast;
 import { FloatSize } from frontend.syntax.Ast;
 import frontend.hir.Hir as H;
 import { Op } from frontend.hir.Hir;
-import { boolOf, bytesOf, i32Of } from frontend.semantics.Derived;
+import { boolOf, bytesOf, expressionOf, i32Of } from frontend.semantics.Derived;
 import { bindOnce, orThrow } from frontend.semantics.Values;
 import {
-  checkArity, checkOperand, enterSyntax, floatLiteral, syntaxChild
+  checkArity, checkOperand, checkRestArguments, enterSyntax, floatLiteral, hideValue, newBinding,
+  syntaxChild
 } from frontend.semantics.TypeCheck;
 import { E0400, E0600, E0800, coded } from support.Codes;
 
@@ -37,6 +38,37 @@ let _number = fn(args: Array<AstExpr>, index: I32, ty: I32, name: Bytes): I32 {
   throw coded(E0400, `${name} requires ${wanted}, not ${H.typeName(checked)}`);
 };
 
+// Checks variadic Math arguments as one F64 array and folds it left.
+let _variadic = fn(name: Bytes, qualified: Bytes, args: Array<AstExpr>): I32 {
+  if (args.len() == 0) { throw coded(E0600, `${qualified} takes at least 1 argument`); }
+  let statements = Array.new<I32>(0);
+  let array = checkRestArguments(args, H.TYPE_F64, qualified, true);
+  let values = hideValue(statements, "arguments", array);
+  let arrayType = H.arrayType(H.TYPE_F64);
+  let length = H.opNode(Op.ArrayLen, H.TYPE_I32, [H.local(values, arrayType)]);
+  statements.push(expressionOf(orThrow(
+    H.opNode(Op.Gt, H.TYPE_BOOL, [length, i32Of(0)]),
+    bytesOf(`${qualified} takes at least 1 argument`)
+  )));
+  let native = `math_${name}`;
+  let pair = H.stdNative(native, [H.TYPE_F64, H.TYPE_F64], H.TYPE_F64);
+  let result = newBinding();
+  let at = newBinding();
+  let first = name == "hypot" ? floatLiteral("0", FloatSize.Infer, false, H.TYPE_F64)
+    : H.opNode(Op.ArrayGet, H.TYPE_F64, [H.local(values, arrayType), i32Of(0)]);
+  statements.push(H.declareBinding(Op.Let, result, "result", first));
+  statements.push(H.declareBinding(Op.Let, at, "index", i32Of(name == "hypot" ? 0 : 1)));
+  let index = fn(): I32 { H.local(at, H.TYPE_I32) };
+  let more = H.opNode(Op.Lt, H.TYPE_BOOL, [index(), H.opNode(Op.ArrayLen, H.TYPE_I32, [H.local(values, arrayType)])]);
+  let next = H.opNode(Op.ArrayGet, H.TYPE_F64, [H.local(values, arrayType), index()]);
+  let fold = H.node(Op.CallNative, H.TYPE_F64, pair, 0, [H.local(result, H.TYPE_F64), next]);
+  let assign = expressionOf(H.node(Op.Assign, H.TYPE_F64, result, 0, [fold]));
+  let step = expressionOf(H.node(Op.Assign, H.TYPE_I32, at, 0, [H.opNode(Op.Add, H.TYPE_I32, [index(), i32Of(1)])]));
+  statements.push(H.opNode(Op.While, 0, [more, H.opNode(Op.Block, 0, [assign]), H.opNode(Op.Block, 0, [step])]));
+  statements.push(H.local(result, H.TYPE_F64));
+  H.node(Op.Block, H.TYPE_F64, 0, 1, statements)
+};
+
 /** Returns the number of F64 arguments Math function `name` takes; -1 for one or more, 0 if it
  * is not one that converts its arguments to F64. */
 let _arity = fn(name: Bytes): I32 {
@@ -55,12 +87,9 @@ let _arity = fn(name: Bytes): I32 {
 let _converting = fn(name: Bytes, qualified: Bytes, args: Array<AstExpr>): I32 {
   let arity = _arity(name);
   if (arity == 0) { throw coded(E0800, `unknown function ${qualified}`); }
+  if (arity < 0) { return _variadic(name, qualified, args); }
 
-  if (arity > 0) {
-    checkArity(args, arity, qualified);
-  } else if (args.len() == 0) {
-    throw coded(E0600, `${qualified} takes at least 1 argument`);
-  }
+  checkArity(args, arity, qualified);
 
   let value = _number(args, 0, H.TYPE_F64, qualified);
 
