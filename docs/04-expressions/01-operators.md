@@ -436,6 +436,34 @@ f++;
 f
 ```
 
+## Await
+
+`await value` waits for a value that something else computes: it calls the value's `join()`
+method and gives what that returns. A [`Job<T>`](../06-stdlib/04-concurrent.md#stdconcurrentjob)
+gives its `T`, a `Process` its `Exit`, and any prototype can be awaited by declaring a `join` method
+that can be called with no arguments. `await v` compiles to exactly what `v.join()` does.
+
+```jello
+// expect: 42 seven
+typedef Ready<T> = { let value: T; };
+prototype Ready<T> {
+  init(value: T) { this.value = value; };
+  join(): T { this.value };
+};
+let ready = fn(value: Bytes): Ready<Bytes> { new Ready<Bytes>(value) };
+let answer: I32 = await new Ready<I32>(42);
+Std.string(answer) + " " + await ready("seven")
+```
+
+`await` is a prefix operator, so `await ready("seven")` waits for the call's result. A value
+without a `join()` method cannot be awaited:
+
+```jello
+// error: 2:15: await needs a value with a join() method, not I32 [E0400]
+let x = await 1;
+x
+```
+
 ## Other operators
 
 These are described with the types they work on:
@@ -456,7 +484,7 @@ have the same precedence.
 | Precedence | Operators | Associativity |
 | --- | --- | --- |
 | 1 (tightest) | `a.b`, `a[i]`, `f(x)`, `f<T>(x)`, `x++`, `x--` | left |
-| 2 | prefix `!`, `-`, `++`, `--`; `new P(args)` | right |
+| 2 | prefix `!`, `-`, `++`, `--`, `await`; `new P(args)` | right |
 | 3 | `as T` | left |
 | 4 | `*`, `/`, `%` | left |
 | 5 | `<<`, `>>` | left |

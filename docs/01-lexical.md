@@ -77,9 +77,8 @@ null      package   prototype return    super     this      throw     true
 try       type      typedef   when      while     with
 ```
 
-`await task` calls `runOnce(task, -1)` and `await future` calls
-`awaitFuture(loop, future)`; those helper names must be in scope. `list` is a keyword only when
-`[` follows it, as in `list[1, 2]`; otherwise it can name a variable.
+`await` is a prefix operator (see [Await](04-expressions/01-operators.md#await)). `list` is a
+keyword only when `[` follows it, as in `list[1, 2]`; otherwise it can name a variable.
 
 After a `.`, a keyword may be used as a member name, so `o.type` reads the field `type` and a
 module path may contain a keyword, as in `std.macro`.

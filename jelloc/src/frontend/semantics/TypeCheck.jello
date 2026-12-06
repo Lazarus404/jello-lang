@@ -53,7 +53,7 @@ import type { Located } from frontend.syntax.Rewrite;
 import { Located, rewrite } from frontend.syntax.Rewrite;
 import {
   E0007, E0102, E0103, E0107, E0108, E0109, E0110, E0213, E0300, E0301, E0302, E0303, E0304,
-  E0305, E0306, E0307, E0308, E0400, E0401, E0402, E0403, E0404, E0406, E0408, E0409, E0410, E0411,
+  E0305, E0306, E0307, E0308, E0400, E0401, E0402, E0403, E0404, E0408, E0409, E0410, E0411,
   E0413, E0500, E0501, E0600, E0601, E0602, E0603, E0604, E0605, E0701, E0705, E0800,
   E0809, E0804, E0900, E0901, E1000, E1001, coded,
 } from support.Codes;
@@ -1031,6 +1031,19 @@ let _methodWith: (I32, Bytes, Array<I32>) -> I32 = fn(_receiver, _name, _values)
 
 export let useMethodCalls = fn(call: (I32, Bytes, Array<I32>) -> I32): Bool {
   _methodWith = call;
+  true
+};
+
+/** The checker that `frontend.semantics.Aggregates` installs so that `await` can check a call of
+ * the method or linked function field that a value of a prototype's type finds, or give -1 when it
+ * finds none (`checkPrototypeMember`). */
+let _prototypeMember: (I32, Bytes, Array<AstType>, Array<AstExpr>, I32) -> I32 =
+  fn(_receiver, _name, _types, _args, _expected) { -1 };
+
+export let usePrototypeMembers = fn(
+  check: (I32, Bytes, Array<AstType>, Array<AstExpr>, I32) -> I32
+): Bool {
+  _prototypeMember = check;
   true
 };
 
@@ -2410,74 +2423,18 @@ let _isNamespaceCall = fn(callee: AstExpr): Bool {
   match (callee) { Member(Variable(space), _) => _isNamespace(space), _ => false }
 };
 
-// Calls an in-scope await helper as a function value with already checked arguments.
-let _awaitCall = fn(name: Bytes, args: Array<I32>): I32 {
-  if (!isBound(name)) { throw coded(E0300, `unknown name: ${name}`); }
-  let callee = _checkVariable(name);
-  let ty = H.typeOf(callee);
-
-  if (!H.isKind(ty, Kind.Function) || (H.typeArgCount(ty) != args.len())) {
-    throw coded(E0601, `${name} does not have the function type await requires`);
-  }
-
-  for (i, arg in args) {
-    if (!H.unify(H.typeOf(arg), H.slotType(H.typeArg(ty, i)))) {
-      throw coded(E0400, `${name} does not accept await's argument ${i + 1}`);
-    }
-  }
-
-  if (H.resolve(H.innerOf(ty)) != H.TYPE_DYNAMIC) {
-    throw coded(E0400, `${name} must return Dynamic for await`);
-  }
-  H.opNode(Op.CallIndirect, H.TYPE_DYNAMIC, [callee].appendFrom(args, 0))
-};
-
-/** Checks `await value`: a structural Task calls `runOnce(value, -1)`, while an Object future
- * calls `awaitFuture(loop, value)`. Both helpers return Dynamic. */
+/** Checks `await value` as `value.join()` for a value of a prototype's type, such as `Job<T>` or
+ * `Process<M>`; its result is what `join` returns. */
 let _checkAwait = fn(value: AstExpr, expected: I32): I32 {
   let operand = _value(value, 0, -1);
-  let ty = H.resolve(H.typeOf(operand));
-  let queue = H.isRecord(ty) ? H.recordField(ty, "queue") : -1;
-  let wakeup = H.isRecord(ty) ? H.recordField(ty, "wakeup") : -1;
-  let fd = H.isRecord(ty) ? H.recordField(ty, "fd") : -1;
-  let task = (queue >= 0) && (wakeup >= 0) && (fd >= 0)
-    && (H.fieldType(ty, 0, queue) == H.TYPE_DYNAMIC)
-    && (H.fieldType(ty, 0, wakeup) == H.TYPE_DYNAMIC)
-    && (H.fieldType(ty, 0, fd) == H.TYPE_I32);
+  let ty = H.typeOf(operand);
+  let call = H.isPrototype(ty) ? _prototypeMember(operand, "join", [], [], expected) : -1;
 
-  let call = if (task) {
-    if (!isBound("runOnce")) {
-      throw coded(E0300,
-        "await on Task requires `runOnce` in scope (import from std.concurrency.Task)");
-    }
-    _awaitCall("runOnce", [operand, _leaf(Op.I32, H.TYPE_I32, -1)])
-  } else if (ty == H.TYPE_OBJECT) {
-    if (!isBound("loop")) {
-      throw coded(E0300, "await on Future requires `loop` in scope (create an EventLoop first)");
-    }
-    let loop = _checkVariable("loop");
-
-    if (!isBound("awaitFuture")) {
-      throw coded(E0300,
-        "await on Future requires `awaitFuture` in scope (import from std.io.EventLoop)");
-    }
-    _awaitCall("awaitFuture", [loop, operand])
-  } else {
+  if (call < 0) {
     enterSyntax(syntaxChild(0));
-    throw coded(E0400, "await operand must be a Task scheduler or Future");
-  };
-  if ((expected < 0) || (expected == H.TYPE_DYNAMIC)) { return call; }
-  let target = H.resolve(expected);
-
-  let extractable = match (H.kindOf(target)) {
-    Bool, I32, I64, F16, F32, F64, Atom, Bytes, Enum, Object, Abstract => true,
-    _ => false,
-  };
-
-  if (!extractable) {
-    throw coded(E0406, `cannot extract ${H.typeName(target)} from await's Dynamic result`);
+    throw coded(E0400, `await needs a value with a join() method, not ${H.typeName(ty)}`);
   }
-  H.opNode(Op.FromDynamic, target, [call])
+  call
 };
 
 /** Resolves an export of a namespace import; the binding that `import { name }` would give.
