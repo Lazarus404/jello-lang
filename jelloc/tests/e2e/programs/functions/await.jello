@@ -1,0 +1,21 @@
+// expect: 42 seven base 6 none 7 -1 3 null
+// `await v` is `v.join()`: a method, generic or not, or a function a linked field holds.
+typedef Ready<T> = { let value: T; };
+prototype Ready<T> {
+  init(value: T) { this.value = value; };
+  join(): T { this.value };
+};
+prototype Base { join(): Bytes { "base" }; };
+prototype Derived { __proto__: Base; };
+prototype Timed { join(ms: I32 = -1): I32 { ms }; };
+typedef Lazy = { let join: () -> I32; };
+prototype Lazy { init(f: () -> I32) { this.join = f; }; };
+prototype Empty { join<T>(): ?T { null }; };
+
+let ready = fn(value: Bytes): Ready<Bytes> { new Ready<Bytes>(value) };
+let answer: I32 = await new Ready<I32>(42);
+let nested = new Ready<Ready<I32>>(new Ready<I32>(5));
+let later = fn(): I32 { await await nested + 1 };
+let nothing: ?Bytes = await new Empty();
+let maybe = fn(r: ?Ready<I32>): Bytes { r == null ? "none" : Std.string(await r) };
+`${answer} ${await ready("seven")} ${await new Derived()} ${later()} ${maybe(null)} ${maybe(new Ready<I32>(7))} ${await new Timed()} ${await new Lazy(fn(): I32 { 3 })} ${nothing}`

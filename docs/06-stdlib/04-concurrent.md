@@ -125,7 +125,7 @@ messages.
 | --- | --- |
 | `send(message: M): Bool` | sends a copy of `message`, never waiting; whether it went, which it does not once the process has finished |
 | `stop(): Bool` | asks the process to stop where it next runs; whether it had yet to finish |
-| `join(): Exit` | parks until the process has finished; how it did |
+| `join(): Exit` | parks until the process has finished; how it did; `await p` is the same |
 | `joinWithin(ms: I32): ?Exit` | the same, parking at most `ms`; `null` if it is still running |
 | `exited(): ?Exit` | how the process finished, or `null` while it runs |
 
@@ -390,7 +390,8 @@ import type { Job } from std.concurrent.Job;
 | `Job<T>.join(): T` | parks until the work has finished; its value, or what it threw, thrown again |
 | `parallelFor(count: I32, grain: I32, body: (I32, I32) -> Void)` | calls `body(start, end)` for the chunks of `[0, count)`, each at most `grain` long, and returns once all have finished |
 
-A job that trapped throws `the job trapped` from `join`. `parallelFor` runs at most one process
+`await job` is `job.join()` (see [Await](../04-expressions/01-operators.md#await)). A job that
+trapped throws `the job trapped` from `join`. `parallelFor` runs at most one process
 per scheduler; chunks run in no set order, each once. A body that throws stops its process taking
 more chunks, and once every process has finished, the first failure, in the order the processes
 started, is thrown again. Nothing runs when `count` is not positive, and a `grain` that is not
@@ -416,7 +417,7 @@ Job.parallelFor(1000, 64, fn(first: I32, end: I32) {
 let sum = 0;
 let i = 0;
 while (i < 1000) { sum = sum + squares.getI32(i); i++; }
-Std.string(answer.join()) + " " + thrown + " " + trapped + " " + Std.string(sum)
+Std.string(await answer) + " " + thrown + " " + trapped + " " + Std.string(sum)
 ```
 
 ## std.concurrent.Buffer

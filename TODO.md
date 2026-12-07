@@ -3,10 +3,6 @@
 This list records language forms that the compiler or documentation explicitly describes as not
 supported yet. The last section records compiler bugs and oddities found while checking JellyBaby (new book compiler) against `jelloc`.
 
-## Expressions and calls
-
-- Implement `await` expressions. The parser accepts them, but semantic checking reports `E0900` (`jelloc/tests/e2e/programs/diagnostics/unsupported_await.jello`).
-
 ## Native functions
 
 - Allow a name introduced by `load` to be called directly. It currently requires an intermediate typed function binding (`docs/05-modules.md:296`).

@@ -15,8 +15,8 @@ package frontend.semantics;
 import type { Program as AstProgram, Stmt } from frontend.syntax.Ast;
 import { bindPatternName, isBindPattern, patternNames } from frontend.syntax.Ast;
 import {
-  checkAggregateExpr, declareBuiltins, extendedType, extensibleTypes, isIntrinsic,
-  isIntrinsicMethod, useExtension, wantedExtensions
+  checkAggregateExpr, checkPrototypeMember, declareBuiltins, extendedType, extensibleTypes,
+  isIntrinsic, isIntrinsicMethod, useExtension, wantedExtensions
 } from frontend.semantics.Aggregates;
 import { checkEnumExpr } from frontend.semantics.Enums;
 import { checkCondition, checkLet } from frontend.semantics.Match;
@@ -51,8 +51,8 @@ import {
   enterSpan, enterSyntax, finishProgram, initGlobal, instantiateTemplates, isDirectFunction,
   isLoaded, isTemplate, poisonDeclared, recoverTopLevel, syntaxChild, takeRegexpInits,
   unsupportedStatement, useAggregateChecks, useAssertionChecks, useConditionChecks, useEnumChecks,
-  useLetChecks, useMapModule, useMethodCalls, usePrototypeString, useStructuralEquality,
-  useUnsupported, useValueChecks, withInstances
+  useLetChecks, useMapModule, useMethodCalls, usePrototypeMembers, usePrototypeString,
+  useStructuralEquality, useUnsupported, useValueChecks, withInstances
 } from frontend.semantics.TypeCheck;
 import {
   checkPrototype, checkPrototypeString, instantiatePrototypes, methodCallWith
@@ -538,6 +538,7 @@ export let typeCheckModules = fn(modules: Array<Module>): Hir {
   useUnsupported(unsupported);
   usePrototypeString(checkPrototypeString);
   useMethodCalls(methodCallWith);
+  usePrototypeMembers(checkPrototypeMember);
   resetDerived();
   _initializers = Array.new<I32>(0);
   _ending = -1;

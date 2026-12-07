@@ -1438,6 +1438,33 @@ let _static = fn(
   }
 };
 
+/** Checks `receiver.name(args)` for a receiver of a prototype's type: a call of a method it finds,
+ * generic or not, or, without type arguments, of a function its linked typedef holds in the field
+ * `name`. The call's syntax is current, and errors about the receiver point at its first child:
+ * the callee `receiver.name` of a method call, or the operand of `await`.
+ * @param receiver  the checked receiver
+ * @param name  the method's name
+ * @param types  the written type arguments
+ * @param args  the arguments
+ * @param expected  the type the context requires, or -1 for none
+ * @return the checked call, or -1 when the receiver has no such method or field */
+export let checkPrototypeMember = fn(
+  receiver: I32,
+  name: Bytes,
+  types: Array<AstType>,
+  args: Array<AstExpr>,
+  expected: I32
+): I32 {
+  let declared = H.typeOf(receiver);
+  let generic = checkGenericMethodCall(receiver, declared, name, types, args, expected);
+  if ((generic >= 0) || (types.len() > 0)) { return generic; }
+  let call = checkPrototypeCall(receiver, name, args);
+  if (call >= 0) { return call; }
+  let (field, _) = linkedMember(declared, name);
+  if (field < 0) { return -1; }
+  checkIndirectCall(readTyped(objectValue(receiver), namedKey(name), field), -1, args)
+};
+
 /** Checks a method call `base.name(args)`; a call of a record's function field, `toString` of an
  * Atom, a tuple or an enum, `tag` of an enum, `len` of a tuple, a Bytes intrinsic of Bytes or a
  * buffer (`_bytesCall`), an array or list method from `_BUILTINS`, a function of `Object`, or a
@@ -1469,19 +1496,8 @@ let _method = fn(
   let declared = H.typeOf(receiver);
 
   if (H.isPrototype(declared)) {
-    let call = checkGenericMethodCall(receiver, declared, name, types, args, expected);
+    let call = checkPrototypeMember(receiver, name, types, args, expected);
     if (call >= 0) { return call; }
-  }
-
-  if (H.isPrototype(declared) && (types.len() == 0)) {
-    let call = checkPrototypeCall(receiver, name, args);
-    if (call >= 0) { return call; }
-    let (field, _) = linkedMember(declared, name);
-
-    if (field >= 0) {
-      let read = readTyped(objectValue(receiver), namedKey(name), field);
-      return checkIndirectCall(read, -1, args);
-    }
   }
   receiver = objectValue(receiver);
   let ty = H.typeOf(receiver);

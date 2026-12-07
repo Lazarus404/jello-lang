@@ -1460,7 +1460,6 @@ let _primary = fn(start: I32): Expr {
       _ => Expr.Variable(name),
     },
     Fn => _parseFunction(false),
-    Await => Expr.Await(_parsePrimary()),
     If => {
       expect(Token.LParen);
       let condition = _condition();
@@ -1749,9 +1748,9 @@ let _parsePostfix = fn(start: I32, base: Expr): Expr {
   out
 };
 
-/** Parses a prefix expression; `!`, `-`, `++` or `--` before a prefix expression, `new P(args)`,
- * or a primary with its postfix operations. Postfix operations bind tighter, so `-a.b` is
- * `-(a.b)`.
+/** Parses a prefix expression; `!`, `-`, `++`, `--` or `await` before a prefix expression,
+ * `new P(args)`, or a primary with its postfix operations. Postfix operations bind tighter, so
+ * `-a.b` is `-(a.b)` and `await f(x)` waits for the call's result.
  * @return the marked expression
  * @throws an error for `new` without arguments */
 let _parseUnary = fn(): Expr {
@@ -1773,6 +1772,10 @@ let _parseUnary = fn(): Expr {
     MinusMinus => {
       next();
       _markExpr(_incDec(IncDecOp.Decrement, true, _parseUnary()), start)
+    },
+    Await => {
+      next();
+      _markExpr(Expr.Await(_parseUnary()), start)
     },
     New => {
       next();

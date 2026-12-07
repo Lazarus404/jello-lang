@@ -1034,6 +1034,19 @@ export let useMethodCalls = fn(call: (I32, Bytes, Array<I32>) -> I32): Bool {
   true
 };
 
+/** The checker that `frontend.semantics.Aggregates` installs so that `await` can check a call of
+ * the method or linked function field that a value of a prototype's type finds, or give -1 when it
+ * finds none (`checkPrototypeMember`). */
+let _prototypeMember: (I32, Bytes, Array<AstType>, Array<AstExpr>, I32) -> I32 =
+  fn(_receiver, _name, _types, _args, _expected) { -1 };
+
+export let usePrototypeMembers = fn(
+  check: (I32, Bytes, Array<AstType>, Array<AstExpr>, I32) -> I32
+): Bool {
+  _prototypeMember = check;
+  true
+};
+
 // The module std.core.HashMap, whose HashMap map syntax makes and reads, or -1 for none.
 let _mapModule = -1;
 // Its generic prototype HashMap, once looked up, or -1.
@@ -2408,6 +2421,20 @@ let _isNamespace = fn(name: Bytes): Bool {
 // Checks whether `callee` is `M.f`, an export of a namespace import.
 let _isNamespaceCall = fn(callee: AstExpr): Bool {
   match (callee) { Member(Variable(space), _) => _isNamespace(space), _ => false }
+};
+
+/** Checks `await value` as `value.join()` for a value of a prototype's type, such as `Job<T>` or
+ * `Process<M>`; its result is what `join` returns. */
+let _checkAwait = fn(value: AstExpr, expected: I32): I32 {
+  let operand = _value(value, 0, -1);
+  let ty = H.typeOf(operand);
+  let call = H.isPrototype(ty) ? _prototypeMember(operand, "join", [], [], expected) : -1;
+
+  if (call < 0) {
+    enterSyntax(syntaxChild(0));
+    throw coded(E0400, `await needs a value with a join() method, not ${H.typeName(ty)}`);
+  }
+  call
 };
 
 /** Resolves an export of a namespace import; the binding that `import { name }` would give.
@@ -3872,7 +3899,6 @@ let _unsupportedExpr = fn(expr: AstExpr): Bytes {
     },
     Spread(_) => "a spread here is",
     TypeApply(_, _) => "type application outside a call is",
-    Await(_) => "`await` is",
     Quote(_, _) => {
       return coded(E1001, "quote is only allowed in a macro body");
       ""
@@ -4065,6 +4091,7 @@ let _checkExpr = fn(expr: AstExpr, syntax: Syntax, expected: I32): I32 {
       checked
     },
     Assign(op, target, value) => _checkAssignment(expr, op, target, value),
+    Await(value) => _checkAwait(value, literal),
     Function(params, result, body, isMethod) =>
       _checkFunctionLiteral(params, result, body, literal, isMethod),
     This => {
