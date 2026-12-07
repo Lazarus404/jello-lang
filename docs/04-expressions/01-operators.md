@@ -438,10 +438,12 @@ f
 
 ## Await
 
-`await value` waits for a value that something else computes: it calls the value's `join()`
-method and gives what that returns. A [`Job<T>`](../06-stdlib/04-concurrent.md#stdconcurrentjob)
-gives its `T`, a `Process` its `Exit`, and any prototype can be awaited by declaring a `join` method
-that can be called with no arguments. `await v` compiles to exactly what `v.join()` does.
+`await value` waits for a value that something else computes: it calls `value.join()` on a
+prototype value and gives what that returns. A [`Job<T>`](../06-stdlib/04-concurrent.md#stdconcurrentjob)
+gives its `T`, a `Process` its `Exit`, and any prototype can be awaited by declaring a no-argument
+`join` method or a callable `join` field through a linked typedef. `await v` compiles to exactly
+what `v.join()` does for those prototype values; an ordinary Object with a `join` field cannot be
+awaited.
 
 ```jello
 // expect: 42 seven
@@ -456,7 +458,7 @@ Std.string(answer) + " " + await ready("seven")
 ```
 
 `await` is a prefix operator, so `await ready("seven")` waits for the call's result. A value
-without a `join()` method cannot be awaited:
+without a callable `join` member on a prototype cannot be awaited:
 
 ```jello
 // error: 2:15: await needs a value with a join() method, not I32 [E0400]
