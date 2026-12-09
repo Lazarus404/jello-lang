@@ -13,8 +13,9 @@ package std.net;
  * server's certificate against those it trusts and the name it connected to.
  * Configurations are shared when sent to another process; a secured stream
  * moves as any stream does. A stream that cannot be secured is closed, and
- * the call throws what went wrong, as Bytes. TLS 1.2, on Mbed TLS, in the
- * native library tls.jdll, which a program importing this module needs. */
+ * the call throws what went wrong, as Bytes. A bounded handshake returns null
+ * once its time passes, and its stream is closed too. TLS 1.2, on Mbed TLS,
+ * in the native library tls.jdll, which a program importing this module needs. */
 
 import std.net.Tcp as Tcp;
 import type { Listener, Stream } from std.net.Tcp;
@@ -23,13 +24,17 @@ load { net_tls_start, net_error, net_error_text } from vm;
 load { tls_version, tls_config } from tls;
 
 let _make: (Bool, Bytes, Bytes) -> Dynamic = tls_config;
-let _start: (Dynamic, Dynamic, Bytes) -> Bool = net_tls_start;
+let _start: (Dynamic, Dynamic, Bytes, I32) -> Bool = net_tls_start;
 let _error: () -> I32 = net_error;
 let _errorText: (I32) -> Bytes = net_error_text;
 let _version: () -> Bytes = tls_version;
 
 // Throws why the last call failed.
 let _raise = fn() { throw _errorText(_error()); };
+
+let _TIMED_OUT = -1;
+
+let _unlessTimedOut = fn() { if (_error() != _TIMED_OUT) { _raise(); }; };
 
 // The TLS library's name and version, as "Mbed TLS 3.5.1".
 export let library = fn(): Bytes { _version() };
@@ -59,17 +64,35 @@ export let server = fn(certificates: Bytes, key: Bytes): Config {
  * system's when it is empty. */
 export let client = fn(trusted: Bytes): Config { _config(false, trusted, "") };
 
+/* As secureServer, but null, with STREAM closed, once MS milliseconds pass
+ * without a handshake. */
+export let secureServerWithin = fn(stream: Stream, config: Config, ms: I32): ?Stream {
+  if (!_start(stream.handle, config.handle, "", ms)) {
+    _unlessTimedOut();
+    return null;
+  };
+  stream
+};
+
 // Secures STREAM as CONFIG's server, waiting for the handshake as long as it takes.
 export let secureServer = fn(stream: Stream, config: Config): Stream {
-  if (!_start(stream.handle, config.handle, "")) { _raise(); };
+  secureServerWithin(stream, config, -1) as Stream
+};
+
+/* As secureClient, but null, with STREAM closed, once MS milliseconds pass
+ * without a handshake. */
+export let secureClientWithin = fn(stream: Stream, config: Config, host: Bytes, ms: I32): ?Stream {
+  if (!_start(stream.handle, config.handle, host, ms)) {
+    _unlessTimedOut();
+    return null;
+  };
   stream
 };
 
 /* Secures STREAM as CONFIG's client of the server HOST, the name its
  * certificate must have, waiting for the handshake as long as it takes. */
 export let secureClient = fn(stream: Stream, config: Config, host: Bytes): Stream {
-  if (!_start(stream.handle, config.handle, host)) { _raise(); };
-  stream
+  secureClientWithin(stream, config, host, -1) as Stream
 };
 
 // A secured stream connected to HOST and PORT, as CONFIG's client.

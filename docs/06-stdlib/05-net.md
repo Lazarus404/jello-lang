@@ -28,7 +28,7 @@ import type { Listener, Stream } from std.net.Tcp;
 
 | Function | Description |
 | --- | --- |
-| `listen(host: Bytes, port: I32): Listener` | a listener on `host`, `""` for every address, and `port`, 0 for any free one |
+| `listen(host: Bytes, port: I32, shared = false): Listener` | a listener on `host`, `""` for every address, and `port`, 0 for any free one |
 | `connect(host: Bytes, port: I32): Stream` | a stream connected to `host` and `port` |
 | `connectWithin(host: Bytes, port: I32, ms: I32): ?Stream` | the same, or `null` once `ms` pass without connecting |
 
@@ -37,6 +37,7 @@ import type { Listener, Stream } from std.net.Tcp;
 | `accept(): Stream` | the next connection, waiting as long as it takes |
 | `acceptWithin(ms: I32): ?Stream` | the same, or `null` once `ms` pass with none |
 | `port(): I32` | the port it listens on, the one chosen when it was asked for 0 |
+| `localHost(): Bytes` | the numeric address it listens on |
 | `close(): Bool` | stops listening; whether it was open |
 
 | `Stream` method | Description |
@@ -49,6 +50,7 @@ import type { Listener, Stream } from std.net.Tcp;
 | `close(): Bool` | closes it; whether it was open |
 | `peerHost(): Bytes`, `peerPort(): I32` | the numeric address and port of the other end |
 | `localPort(): I32` | the port of its own end |
+| `localHost(): Bytes` | the numeric address of its own end |
 
 A read gives what has arrived, which may be less than the other end wrote at once, so a reader
 loops until it has what it needs.
@@ -144,21 +146,31 @@ run()
 
 | Function | Description |
 | --- | --- |
-| `bind(host: Bytes, port: I32): Socket` | a socket bound to `host`, `""` for every address, and `port`, 0 for any free one |
+| `bind(host: Bytes, port: I32, shared = false): Socket` | a socket bound to `host`, `""` for every address, and `port`, 0 for any free one |
+| `hostOf(address: Address): Bytes` | the numeric host of `address` |
+| `portOf(address: Address): I32` | the port of `address` |
 
 | `Socket` method | Description |
 | --- | --- |
-| `sendTo(data: Bytes, host: Bytes, port: I32)` | sends `data` as one datagram |
+| `sendTo(data: Bytes, to: Address)` | sends `data` as one datagram to a received address without resolving it |
+| `sendToHost(data: Bytes, host: Bytes, port: I32)` | resolves `host` and sends `data` as one datagram |
 | `receive(max: I32): Datagram` | the next datagram, up to `max` bytes of it, waiting as long as it takes |
 | `receiveWithin(max: I32, ms: I32): ?Datagram` | the same, or `null` once `ms` pass with none |
 | `receiveOr<M>(inbox: Inbox<M>, max: I32): Event<M>` | as `receive`, or the next message, whichever comes first |
 | `receiveOrWithin<M>(inbox: Inbox<M>, max: I32, ms: I32): ?Event<M>` | the same, or `null` once `ms` pass with neither |
 | `port(): I32` | the port it is bound to, the one chosen when it was asked for 0 |
+| `localHost(): Bytes` | the numeric address it is bound to |
 | `close(): Bool` | closes it; whether it was open |
 
-A `Datagram` has the fields `data: Bytes`, and `host: Bytes` and `port: I32`, the numeric address
-of its sender. `receiveOr` waits as `readOr` does, giving an
+A `Datagram` has `data: Bytes` and `address: Address`, the socket address of its sender.
+`Address` is a record, `{ raw: Bytes }`, holding that address as the system gives it; `==`
+compares it structurally, so it may be a `HashMap` key, as for sessions per peer. `hostOf` and
+`portOf` decode it only when asked. `receiveOr` waits as `readOr` does, giving an
 `Event<M> { Datagram(value: Datagram); Message(value: M); }`.
+
+Passing `shared: true` asks the platform for `SO_REUSEPORT`; the default remains exclusive. Linux
+distributes UDP traffic among shared sockets, while BSD and macOS do not promise that distribution.
+On Windows shared binding is unsupported and throws.
 
 ```jello
 // expect: ping 127.0.0.1 true|pong ping|true
@@ -168,15 +180,15 @@ import type { Socket, Datagram } from std.net.Udp;
 let run = fn(): Bytes {
   let a = Udp.bind("127.0.0.1", 0);
   let b = Udp.bind("127.0.0.1", 0);
-  a.sendTo("ping", "127.0.0.1", b.port());
+  a.sendToHost("ping", "127.0.0.1", b.port());
   let d = b.receive(64);
-  let fromA = d.port == a.port();
-  b.sendTo("pong " + d.data, d.host, d.port);
+  let fromA = Udp.portOf(d.address) == a.port();
+  b.sendTo("pong " + d.data, d.address);
   let answer = a.receive(64).data;
   let none = a.receiveWithin(64, 20) == null;
   a.close();
   b.close();
-  d.data + " " + d.host + " " + Std.string(fromA) + "|" + answer + "|"
+  d.data + " " + Udp.hostOf(d.address) + " " + Std.string(fromA) + "|" + answer + "|"
     + Std.string(none)
 };
 run()
@@ -201,12 +213,14 @@ a secured stream moves as any stream does.
 | `connect(host: Bytes, port: I32, config: Config): Stream` | a stream connected to `host` and `port`, secured as `config`'s client of `host` |
 | `secureServer(stream: Stream, config: Config): Stream` | secures a connected stream as `config`'s server, and returns it |
 | `secureClient(stream: Stream, config: Config, host: Bytes): Stream` | secures a connected stream as `config`'s client of the server `host`, the name its certificate must have, which may not be empty, and returns it |
+| `secureServerWithin(stream: Stream, config: Config, ms: I32): ?Stream` | the same, or `null` once `ms` pass without a handshake |
+| `secureClientWithin(stream: Stream, config: Config, host: Bytes, ms: I32): ?Stream` | the same, or `null` once `ms` pass without a handshake |
 
 PEM that cannot be read, or a key that is not the certificate's, throws what is wrong, as Bytes.
 So does a handshake that fails, such as for a certificate the client does not trust, and the
-stream is then closed. The system's certificates are those in the file `SSL_CERT_FILE` names and
-the `:`-separated directories `SSL_CERT_DIR` names, as OpenSSL reads them. When neither is set,
-they are the first of `/etc/ssl/cert.pem`, `/etc/ssl/certs/ca-certificates.crt`,
+stream is then closed. A timed handshake that returns `null` also closes its stream. The system's
+certificates are those in the file `SSL_CERT_FILE` names and the `:`-separated directories
+`SSL_CERT_DIR` names, as OpenSSL reads them. When neither is set, they are the first of `/etc/ssl/cert.pem`, `/etc/ssl/certs/ca-certificates.crt`,
 `/etc/pki/tls/certs/ca-bundle.crt` and `/etc/ssl/ca-bundle.pem` there is.
 
 ```text

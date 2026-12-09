@@ -156,7 +156,9 @@ package theta 1.0.0 '{"near": {"path": "../../near"}}'
 manifest '{"theta": "1.0.0"}'
 check "path from a package" 1 "fetched theta 1.0.0
 jlo_tool: ./packages/theta/jello.json: dependency \"near\" takes a version, {\"github\": \"owner/repo\", \"tag\" or \"commit\"}; only the project's own jello.json names a path" get-deps
-# An archive holding a link, as unzip recreates it.
+# An archive holding a link, as unzip recreates it. jlo_tool refuses any link, so this one stays
+# inside the package: macOS's unzip itself refuses a link out of it, which would leave jlo_tool's
+# check untested.
 mkdir -p "${REG}/packages/iota/1.0.0"
 python3 - "${REG}/packages/iota/1.0.0/artifact" <<'EOF2'
 import sys, zipfile
@@ -165,7 +167,7 @@ with zipfile.ZipFile(sys.argv[1], 'w') as z:
     link = zipfile.ZipInfo('iota-1.0.0/escape')
     link.create_system = 3
     link.external_attr = 0o120777 << 16
-    z.writestr(link, '/etc')
+    z.writestr(link, 'jello.json')
 EOF2
 manifest '{"iota": "1.0.0"}'
 check "a link" 1 "jlo_tool: ${JELLO_REGISTRY_URL}/packages/iota/1.0.0/artifact holds a symbolic link; packages may not" get-deps

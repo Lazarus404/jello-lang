@@ -1,0 +1,24 @@
+// expect: ok
+// Shared loopback UDP and TCP binds coexist; the default bind remains exclusive.
+import std.net.Tcp as Tcp;
+import std.net.Udp as Udp;
+
+let run = fn(): Bytes {
+  let udpA = Udp.bind("127.0.0.1", 0, true);
+  let udpB = Udp.bind("127.0.0.1", udpA.port(), true);
+  let udpConflict = false;
+  try { Udp.bind("127.0.0.1", udpA.port()); } catch (_) { udpConflict = true; };
+  System.assert(udpConflict);
+  udpA.close();
+  udpB.close();
+
+  let tcpA = Tcp.listen("127.0.0.1", 0, true);
+  let tcpB = Tcp.listen("127.0.0.1", tcpA.port(), true);
+  let tcpConflict = false;
+  try { Tcp.listen("127.0.0.1", tcpA.port()); } catch (_) { tcpConflict = true; };
+  System.assert(tcpConflict);
+  tcpA.close();
+  tcpB.close();
+  "ok"
+};
+run()

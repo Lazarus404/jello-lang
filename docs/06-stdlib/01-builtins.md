@@ -216,7 +216,7 @@ Bytes is an immutable sequence of bytes, which is how Jello holds text. `Bytes.n
 | --- | --- |
 | `Bytes.len(b): I32` | the number of bytes, of Bytes or a buffer |
 | `Bytes.get(b, i: I32): I32` | the byte at `i`, 0 to 255; `get_u8` is the same |
-| `Bytes.slice(b, start: I32, length: I32): Bytes` | a copy of `length` bytes from `start` |
+| `Bytes.slice(b, start: I32, length: I32): Bytes` | `length` bytes from `start`: a view of Bytes, which keeps all of `b` alive, or a copy of a buffer |
 | `Bytes.eq(a: Bytes, b: Bytes): Bool` | whether they hold the same bytes, as `==` does |
 | `Bytes.new(length: I32): ByteBuffer` | a buffer of `length` zero bytes |
 | `Bytes.set(buffer, i: I32, byte: I32)` | writes a byte, 0 to 255, into a buffer; `set_u8` is the same |

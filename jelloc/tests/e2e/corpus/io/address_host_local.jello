@@ -1,12 +1,16 @@
 // expect: ok
-// Both ends of a loopback connection report the numeric host 127.0.0.1.
+// Every loopback socket reports the numeric local host 127.0.0.1.
 import std.net.Tcp as Tcp;
 import type { Listener, Stream } from std.net.Tcp;
+import std.net.Udp as Udp;
 
 let run = fn(): Bytes {
   let listener = Tcp.listen("127.0.0.1", 0);
   let client = Tcp.connect("127.0.0.1", listener.port());
   let server = listener.accept();
+  System.assert(Bytes.eq(listener.localHost(), "127.0.0.1"));
+  System.assert(Bytes.eq(client.localHost(), "127.0.0.1"));
+  System.assert(Bytes.eq(server.localHost(), "127.0.0.1"));
   System.assert(Bytes.eq(server.peerHost(), "127.0.0.1"));
   System.assert(Bytes.eq(client.peerHost(), "127.0.0.1"));
   System.assert(client.peerPort() == listener.port());
@@ -14,6 +18,9 @@ let run = fn(): Bytes {
   client.close();
   server.close();
   listener.close();
+  let udp = Udp.bind("127.0.0.1", 0);
+  System.assert(Bytes.eq(udp.localHost(), "127.0.0.1"));
+  udp.close();
   "ok"
 };
 run()
