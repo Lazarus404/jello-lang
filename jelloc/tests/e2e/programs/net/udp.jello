@@ -12,24 +12,24 @@ import type { Socket, Datagram } from std.net.Udp;
 let run = fn(): Bytes {
   let a = Udp.bind("127.0.0.1", 0);
   let b = Udp.bind("127.0.0.1", 0);
-  a.sendTo("ping", "127.0.0.1", b.port());
+  a.sendToHost("ping", "127.0.0.1", b.port());
   let d = b.receive(64);
-  let first = d.data + " " + d.host + " " + Std.string(d.port == a.port());
+  let first = d.data + " " + Udp.hostOf(d.address) + " " + Std.string(Udp.portOf(d.address) == a.port());
   let quiet = b.receiveWithin(64, 20) == null;
 
   // The echoer owns B now; it answers one datagram.
   let bPort = b.port();
   let echoer = Process.spawn<I32>(fn(_: Inbox<I32>) {
     let got = b.receive(64);
-    b.sendTo("pong " + got.data, got.host, got.port);
+    b.sendTo("pong " + got.data, got.address);
   });
-  a.sendTo("ping2", "127.0.0.1", bPort);
+  a.sendToHost("ping2", "127.0.0.1", bPort);
   let answer = a.receive(64).data;
   echoer.join();
 
   a.close();
   let refused = "sent";
-  try { a.sendTo("late", "127.0.0.1", bPort); } catch (e) { refused = e as Bytes; };
+  try { a.sendToHost("late", "127.0.0.1", bPort); } catch (e) { refused = e as Bytes; };
   first + "|" + Std.string(quiet) + "|" + answer + "|" + refused
 };
 run()

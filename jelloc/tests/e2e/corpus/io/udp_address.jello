@@ -1,0 +1,32 @@
+// expect: ok
+/* A received address can be inspected, compared, used as a HashMap key, and used to reply
+ * without resolving text. */
+import type { HashMap } from std.core.HashMap;
+import std.net.Udp as Udp;
+import type { Socket, Datagram, Address } from std.net.Udp;
+
+let run = fn(): Bytes {
+  let server = Udp.bind("127.0.0.1", 0);
+  let client = Udp.bind("127.0.0.1", 0);
+  client.sendToHost("ping", "127.0.0.1", server.port());
+  let request = server.receive(64);
+  System.assert(Bytes.eq(Udp.hostOf(request.address), "127.0.0.1"));
+  System.assert(Udp.portOf(request.address) == client.port());
+  server.sendTo("pong", request.address);
+  let reply = client.receive(64);
+  System.assert(Bytes.eq(reply.data, "pong"));
+  System.assert(Udp.portOf(reply.address) == server.port());
+  System.assert(reply.address != request.address);
+  client.sendToHost("again", "127.0.0.1", server.port());
+  let again = server.receive(64);
+  System.assert(again.address == request.address);
+  let copy: Address = { raw: request.address.raw };
+  System.assert(copy == request.address);
+  let peers: HashMap<Address, Bytes> = [request.address => "client"];
+  System.assert(Bytes.eq(peers[again.address] ?? "", "client"));
+  System.assert(peers[reply.address] == null);
+  client.close();
+  server.close();
+  "ok"
+};
+run()
