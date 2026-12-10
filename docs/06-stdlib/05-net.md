@@ -147,6 +147,7 @@ run()
 | Function | Description |
 | --- | --- |
 | `bind(host: Bytes, port: I32, shared = false): Socket` | a socket bound to `host`, `""` for every address, and `port`, 0 for any free one |
+| `connect(host: Bytes, port: I32, localHost = "", localPort = 0, shared = false): Socket` | a UDP socket bound locally, then connected to one peer |
 | `hostOf(address: Address): Bytes` | the numeric host of `address` |
 | `portOf(address: Address): I32` | the port of `address` |
 
@@ -154,6 +155,7 @@ run()
 | --- | --- |
 | `sendTo(data: Bytes, to: Address)` | sends `data` as one datagram to a received address without resolving it |
 | `sendToHost(data: Bytes, host: Bytes, port: I32)` | resolves `host` and sends `data` as one datagram |
+| `send(data: Bytes)` | sends `data` to a connected socket's peer as one datagram, which may be empty |
 | `receive(max: I32): Datagram` | the next datagram, up to `max` bytes of it, waiting as long as it takes |
 | `receiveWithin(max: I32, ms: I32): ?Datagram` | the same, or `null` once `ms` pass with none |
 | `receiveOr<M>(inbox: Inbox<M>, max: I32): Event<M>` | as `receive`, or the next message, whichever comes first |
@@ -171,6 +173,9 @@ compares it structurally, so it may be a `HashMap` key, as for sessions per peer
 Passing `shared: true` asks the platform for `SO_REUSEPORT`; the default remains exclusive. Linux
 distributes UDP traffic among shared sockets, while BSD and macOS do not promise that distribution.
 On Windows shared binding is unsupported and throws.
+
+A connected UDP socket accepts datagrams only from its peer. It can share a listener's local
+address when both are bound with `shared: true`, which gives each peer its own process-owned socket.
 
 ```jello
 // expect: ping 127.0.0.1 true|pong ping|true
