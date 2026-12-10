@@ -34,6 +34,7 @@ import {
 } from frontend.syntax.Parser;
 import { E0901, E1000, E1001, E1002, E1003, coded, uncoded } from support.Codes;
 import { internalError } from support.Internal;
+import { bytesLiteral } from support.Text;
 
 load { image_run } from vm;
 
@@ -344,12 +345,14 @@ let _importSource = fn(statement: Stmt): Bytes {
   }
 };
 
-/** Returns the source of the program that runs the macros of a file, given its top-level
- * `statements` and their `syntax`, and the macros' bodies rewritten as it runs them (`_body`): the
- * program passes `std.macro`'s `run` one function per macro, in order, which binds the macro's
- * parameters to its arguments and holds the statement `__body` where `spliceBodies` puts the body.
+/** Returns the source of the program that runs the macros of the file at `path`, given its
+ * top-level `statements` and their `syntax`, and the macros' bodies rewritten as it runs them
+ * (`_body`): the program passes `std.macro`'s `run` the path and one function per macro, in order,
+ * which binds the macro's parameters to its arguments and holds the statement `__body` where
+ * `spliceBodies` puts the body.
  * @throws an error for a body that a macro cannot have */
 export let expanderSource = fn(
+  path: Bytes,
   statements: Array<Stmt>,
   syntax: Array<Syntax>
 ): Tuple<Bytes, Array<Located>, Array<Syntax>> {
@@ -381,7 +384,7 @@ export let expanderSource = fn(
     + "import type { Fragment } from std.macro.Macro;\n"
     + imports.map(fn(entry: Tuple<Stmt, Syntax>): Bytes { _importSource(entry.0) }).join("\n")
     + (imports.len() == 0 ? "" : "\n")
-    + `Macro.run([\n  ${functions.join(",\n  ")}\n])\n`;
+    + `Macro.run([\n  ${functions.join(",\n  ")}\n], ${bytesLiteral(path)})\n`;
   (source, bodies, imports.map(fn(entry: Tuple<Stmt, Syntax>): Syntax { entry.1 }))
 };
 

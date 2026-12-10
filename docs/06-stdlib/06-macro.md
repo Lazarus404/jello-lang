@@ -45,6 +45,7 @@ becomes a literal. An `Array<Fragment>` unquoted in a match-arm list becomes the
 | `gensym(prefix: Bytes): Fragment` | a name no other `gensym` call gives while the program compiles |
 | `name(name: Bytes): Fragment` | the identifier `name`, checked when placed |
 | `literal(fragment: Fragment): Dynamic` | the value of a fragment that is a literal |
+| `file(): Bytes` | the path of the file that defines the macro |
 
 - **Emitting.** A `quote` written as a statement on its own is emitted too, as if passed to
   `emit`. What a macro emits is expanded again, so it may call macros.
@@ -57,6 +58,10 @@ becomes a literal. An `Array<Fragment>` unquoted in a match-arm list becomes the
 - **`literal`** reads an argument written as a literal, with an optional minus, or a literal
   unquoted. Its type is the literal's, so it is read with `as`, as in `Macro.literal(n) as I32`.
   A fragment that is not a literal throws.
+- **`file`** gives the path of the file that defines the macro, not the caller's, as the compiler
+  reached it. A relative path in a macro body, as in `readText("data.txt")`, is read from the
+  directory the compiler runs in, so a macro that reads files of its own package builds their
+  paths from `file`, as in `readText(Path.dirname(Macro.file()) + "/data.txt")`.
 
 ```jello
 // expect: 2 1 21 3 4 ababab
