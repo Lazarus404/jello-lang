@@ -23,12 +23,13 @@ package std.net;
 import std.net.Udp as Udp;
 import type { Socket } from std.net.Udp;
 
-load { net_tls_start, net_dtls_accept, net_error, net_error_text } from vm;
+load { net_tls_start, net_tls_handshake, net_dtls_accept, net_error, net_error_text } from vm;
 load { tls_config } from tls;
 
 let _make: (Bool, Bool, Bytes, Bytes) -> Dynamic = tls_config;
 let _start: (Dynamic, Dynamic, Bytes, I32) -> Bool = net_tls_start;
 let _accept: (Dynamic, Dynamic, I32) -> Dynamic = net_dtls_accept;
+let _handshake: (Dynamic, I32) -> Bool = net_tls_handshake;
 let _error: () -> I32 = net_error;
 let _errorText: (I32) -> Bytes = net_error_text;
 
@@ -98,4 +99,16 @@ export let acceptWithin = fn(listener: Socket, config: Config, ms: I32): ?Socket
  * which cannot bind a socket shared. */
 export let accept = fn(listener: Socket, config: Config): Socket {
   acceptWithin(listener, config, -1) as Socket
+};
+
+/* Finishes the handshake of SOCKET, which accept or connect secured, so that
+ * a peer that stalls can be let go: true once it is done, at once when it
+ * was already, and false, with the socket closed, once MS milliseconds pass
+ * first. */
+export let handshakeWithin = fn(socket: Socket, ms: I32): Bool {
+  if (!_handshake(socket.handle, ms)) {
+    _unlessTimedOut();
+    return false;
+  };
+  true
 };

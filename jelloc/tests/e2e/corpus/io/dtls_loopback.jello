@@ -1,6 +1,7 @@
 // expect: pong:ping|true
 // A DTLS client and server handshake through a cookie and carry records both ways; an empty
-// send is refused, and closing one end reads as an empty record at the other.
+// send is refused, closing one end reads as an empty record at the other, and finishing a
+// finished handshake succeeds at once.
 import std.concurrent.Process as Process;
 import type { Inbox } from std.concurrent.Process;
 import std.net.Dtls as Dtls;
@@ -15,7 +16,8 @@ let run = fn(): Bytes {
   let port = listener.port();
   Process.spawn<I32>(fn(_: Inbox<I32>) {
     let s = Dtls.accept(listener, server);
-    s.send("pong:" + s.receive(64).data);
+    let shaken = Dtls.handshakeWithin(s, 5000) && Dtls.handshakeWithin(s, 0);
+    s.send((shaken ? "pong:" : "unshaken:") + s.receive(64).data);
     s.close();
   });
   let c = Dtls.connect("localhost", port, Dtls.client(cert));

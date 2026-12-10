@@ -23,6 +23,8 @@ load {
   net_close,
   net_local_host,
   net_local_port,
+  net_peer_host,
+  net_peer_port,
   net_peer_address,
   net_address_host,
   net_address_port,
@@ -40,6 +42,8 @@ let _send: (Dynamic, Bytes) -> Bool = net_send;
 let _close: (Dynamic) -> Bool = net_close;
 let _localHost: (Dynamic) -> Bytes = net_local_host;
 let _localPort: (Dynamic) -> I32 = net_local_port;
+let _peerHost: (Dynamic) -> Bytes = net_peer_host;
+let _peerPort: (Dynamic) -> I32 = net_peer_port;
 let _peerAddress: (Dynamic) -> Bytes = net_peer_address;
 let _addressHost: (Bytes) -> Bytes = net_address_host;
 let _addressPort: (Bytes) -> I32 = net_address_port;
@@ -136,6 +140,11 @@ export prototype Socket {
   port(): I32 { _localPort(this.handle) };
   // The numeric address it is bound to.
   localHost(): Bytes { _localHost(this.handle) };
+  /* The numeric host of the peer it is connected to, or for a socket that is
+   * not, of the last datagram's sender; empty before there is either. */
+  peerHost(): Bytes { _peerHost(this.handle) };
+  // The port of the peer peerHost names; -1 before there is one.
+  peerPort(): I32 { _peerPort(this.handle) };
   // Closes it; whether it was open.
   close(): Bool { _close(this.handle) };
 };

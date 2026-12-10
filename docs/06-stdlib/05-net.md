@@ -162,6 +162,8 @@ run()
 | `receiveOrWithin<M>(inbox: Inbox<M>, max: I32, ms: I32): ?Event<M>` | the same, or `null` once `ms` pass with neither |
 | `port(): I32` | the port it is bound to, the one chosen when it was asked for 0 |
 | `localHost(): Bytes` | the numeric address it is bound to |
+| `peerHost(): Bytes` | the numeric host of its connected peer, or of the last datagram's sender; `""` before either |
+| `peerPort(): I32` | the port of that peer; -1 before there is one |
 | `close(): Bool` | closes it; whether it was open |
 
 A `Datagram` has `data: Bytes` and `address: Address`, the socket address of its sender.
@@ -255,7 +257,10 @@ means the peer closed. A handshake resends its flight when no answer comes, and 
 forms return `null` once their time passes. A server's listener is a UDP socket bound `shared`:
 `accept` answers each ClientHello with a cookie, keeping nothing for it, and opens a socket only
 for a client that returns a valid one. That socket shares the listener's address, is connected to
-the client, and finishes its handshake on its first `send` or `receive`.
+the client, and finishes its handshake on its first `send` or `receive`, or sooner through
+`handshakeWithin`, which lets a server give up on a client that returned a cookie and then
+stalled. Mbed TLS takes a ClientHello only whole, in one record, as a client that knows its
+path's MTU sends it; one split across records fails its handshake.
 
 **Windows:** a DTLS server cannot run on Windows. Its listener has to be bound `shared`, and
 shared binding throws there, so neither `accept` nor `acceptWithin` can be reached. DTLS clients,
@@ -269,6 +274,7 @@ shared binding throws there, so neither `accept` nor `acceptWithin` can be reach
 | `connectWithin(host: Bytes, port: I32, config: Config, ms: I32): ?Udp.Socket` | the same, or `null`, with its socket closed, when the handshake times out |
 | `accept(listener: Udp.Socket, config: Config): Udp.Socket` | the next client to return a valid cookie, on a socket of its own; not on Windows |
 | `acceptWithin(listener: Udp.Socket, config: Config, ms: I32): ?Udp.Socket` | the same, or `null` when none comes in time; not on Windows |
+| `handshakeWithin(socket: Udp.Socket, ms: I32): Bool` | finishes the socket's handshake: `true` once done, at once if it was, or `false`, with the socket closed, once `ms` pass |
 
 ## std.net.Http
 
