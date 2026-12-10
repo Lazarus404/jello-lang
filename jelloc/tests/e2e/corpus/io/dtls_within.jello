@@ -1,0 +1,16 @@
+// expect: ok
+// A DTLS client resends its ClientHello to a silent peer when its retransmission timer is due,
+// then closes and returns null at its deadline.
+import std.net.Dtls as Dtls;
+import std.net.Udp as Udp;
+
+let run = fn(): Bytes {
+  let silent = Udp.bind("127.0.0.1", 0);
+  System.assert(Dtls.connectWithin("127.0.0.1", silent.port(), Dtls.client(""), 1500) == null);
+  let hellos = 0;
+  while (silent.receiveWithin(2048, 0) != null) { hellos++; }
+  System.assert(hellos >= 2);
+  silent.close();
+  "ok"
+};
+run()

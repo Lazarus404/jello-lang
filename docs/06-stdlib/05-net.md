@@ -247,6 +247,29 @@ try { Tls.client("no certificate here"); } catch (e) { bad = e as Bytes; }
 Tls.library() + ": " + bad
 ```
 
+## std.net.Dtls
+
+DTLS uses the same certificates as TLS, over a UDP socket connected to one peer. A `send` is one
+encrypted record, which must not be empty, and a `receive` is one decrypted record; an empty one
+means the peer closed. A handshake resends its flight when no answer comes, and the `Within`
+forms return `null` once their time passes. A server's listener is a UDP socket bound `shared`:
+`accept` answers each ClientHello with a cookie, keeping nothing for it, and opens a socket only
+for a client that returns a valid one. That socket shares the listener's address, is connected to
+the client, and finishes its handshake on its first `send` or `receive`.
+
+**Windows:** a DTLS server cannot run on Windows. Its listener has to be bound `shared`, and
+shared binding throws there, so neither `accept` nor `acceptWithin` can be reached. DTLS clients,
+`connect` and `connectWithin`, work on every platform.
+
+| Function | Description |
+| --- | --- |
+| `server(certificates: Bytes, key: Bytes): Config` | a DTLS server configuration |
+| `client(trusted: Bytes): Config` | a DTLS client configuration, trusting the system's certificates when `trusted` is empty |
+| `connect(host: Bytes, port: I32, config: Config): Udp.Socket` | connects and handshakes with one peer |
+| `connectWithin(host: Bytes, port: I32, config: Config, ms: I32): ?Udp.Socket` | the same, or `null`, with its socket closed, when the handshake times out |
+| `accept(listener: Udp.Socket, config: Config): Udp.Socket` | the next client to return a valid cookie, on a socket of its own; not on Windows |
+| `acceptWithin(listener: Udp.Socket, config: Config, ms: I32): ?Udp.Socket` | the same, or `null` when none comes in time; not on Windows |
+
 ## std.net.Http
 
 An HTTP/1.1 server, which runs a process for each connection and keeps it open for request after

@@ -41,6 +41,8 @@ let _names = 0;
 // The value of each literal argument, and whether each argument is one.
 let _values = Array.new<Dynamic>(0);
 let _literal = Array.new<Bool>(0);
+// The path of the file that defines the macro, or "" when the compiler gave none.
+let _file = "";
 
 // Checks that KIND is a kind of syntax parse reads.
 let _kind = fn(kind: Bytes) {
@@ -93,6 +95,14 @@ export let gensym = fn(prefix: Bytes): Fragment {
 
 // The identifier NAME, validated when the compiler reads the fragment.
 export let name = fn(name: Bytes): Fragment { Fragment.Name(name) };
+
+/* The path of the file that defines the macro, as the compiler reached it,
+ * so a path made from it reaches the files beside it from any directory:
+ * Path.dirname(Macro.file()) + "/data.txt". */
+export let file = fn(): Bytes {
+  if (_file == "") { throw "Macro.file: this compiler does not say which file defines the macro"; }
+  _file
+};
 
 // A sequence of arm fragments for an arm-list unquote.
 export let splice = fn(values: Array<Fragment>): Fragment { Fragment.Splice(values) };
@@ -227,13 +237,15 @@ _encode = fn(fragment, out) {
 };
 
 /* Runs the macro body of EXPANDERS that the program's first argument names,
- * with the arguments the rest describe, and returns what it emitted. The
- * arguments are the macro's index, the number its first gensym name ends
+ * with the arguments the rest describe, and returns what it emitted; FILE is
+ * the file that defines the macros, for Macro.file. The arguments are the macro's index, the number
+ * its first gensym name ends
  * with, then a form for each argument: empty, or a literal's value after its
  * kind. What it returns is the number the next gensym name would end with
  * and `;`, then each fragment emitted, encoded; a number ends with `;`, and
  * a length and `;` come before any text. */
-export let run = fn(expanders: Array<(Array<Fragment>) -> Null>): Bytes {
+export let run = fn(expanders: Array<(Array<Fragment>) -> Null>, file: Bytes = ""): Bytes {
+  _file = file;
   let args = System.args;
   let index: I32 = Integer.parse(List.head(args));
   args = List.tail(args);

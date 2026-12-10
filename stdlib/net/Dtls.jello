@@ -1,0 +1,101 @@
+package std.net;
+
+/* DTLS: TLS over connected UDP sockets. A program imports this module both
+ * ways:
+ *
+ *   import std.net.Dtls as Dtls;
+ *   import type { Config } from std.net.Dtls;
+ *
+ * Configurations are std.net.Tls's, made for datagrams. A secured socket is a
+ * std.net.Udp socket connected to one peer: each send is one encrypted
+ * record, which must not be empty, and each receive is one decrypted record;
+ * an empty one means the peer closed. A handshake resends its flight when no
+ * answer comes, and a bounded one returns null once its time passes, with its
+ * socket closed. A server's listener is a socket bound shared. Its accept
+ * answers each ClientHello with a cookie, keeping nothing for it, and opens a
+ * socket only for a client that returns a valid one; that socket shares the
+ * listener's address, is connected to the client, and finishes its handshake
+ * on its first receive or send, in whichever process owns it then. A call that
+ * fails throws what went wrong, as Bytes. DTLS 1.2, on Mbed TLS, in the native
+ * library tls.jdll, which a program importing this module needs. A server
+ * cannot run on Windows, where binding a socket shared throws; clients can. */
+
+import std.net.Udp as Udp;
+import type { Socket } from std.net.Udp;
+
+load { net_tls_start, net_dtls_accept, net_error, net_error_text } from vm;
+load { tls_config } from tls;
+
+let _make: (Bool, Bool, Bytes, Bytes) -> Dynamic = tls_config;
+let _start: (Dynamic, Dynamic, Bytes, I32) -> Bool = net_tls_start;
+let _accept: (Dynamic, Dynamic, I32) -> Dynamic = net_dtls_accept;
+let _error: () -> I32 = net_error;
+let _errorText: (I32) -> Bytes = net_error_text;
+
+// What net_error says when a call's time limit passed.
+let _TIMED_OUT = -1;
+
+// Throws why the last call failed, unless its time limit passed.
+let _unlessTimedOut = fn() { if (_error() != _TIMED_OUT) { throw _errorText(_error()); }; };
+
+// One side's configuration.
+export typedef Config = { let handle: Dynamic; };
+
+export prototype Config {
+  init(handle: Dynamic) { this.handle = handle; };
+};
+
+/* SERVER's configuration from CERTIFICATES and KEY, as tls_config makes it,
+ * or, when it gives an error code instead, what stops it being made. */
+let _config = fn(server: Bool, certificates: Bytes, key: Bytes): Config {
+  let made = _make(server, true, certificates, key);
+  if (made is I32) { throw _errorText(made as I32); };
+  new Config(made)
+};
+
+/* A server's configuration: CERTIFICATES, a PEM certificate chain with the
+ * server's own first, and KEY, the PEM private key of the first. */
+export let server = fn(certificates: Bytes, key: Bytes): Config {
+  _config(true, certificates, key)
+};
+
+/* A client's configuration, trusting the PEM certificates TRUSTED, or the
+ * system's when it is empty. */
+export let client = fn(trusted: Bytes): Config { _config(false, trusted, "") };
+
+/* As connect, but null, with its socket closed, once MS milliseconds pass
+ * without a handshake. */
+export let connectWithin = fn(host: Bytes, port: I32, config: Config, ms: I32): ?Socket {
+  let socket = Udp.connect(host, port);
+
+  if (!_start(socket.handle, config.handle, host, ms)) {
+    _unlessTimedOut();
+    return null;
+  };
+  socket
+};
+
+/* A socket connected to HOST and PORT and secured as CONFIG's client, whose
+ * server's certificate is checked against HOST. */
+export let connect = fn(host: Bytes, port: I32, config: Config): Socket {
+  connectWithin(host, port, config, -1) as Socket
+};
+
+/* As accept, but null once MS milliseconds pass with no client returning a
+ * valid cookie. */
+export let acceptWithin = fn(listener: Socket, config: Config, ms: I32): ?Socket {
+  let socket = _accept(listener.handle, config.handle, ms);
+
+  if (socket == null) {
+    _unlessTimedOut();
+    return null;
+  };
+  new Socket(socket)
+};
+
+/* The next client of LISTENER, a socket bound shared, to return a valid
+ * cookie, on a socket of its own secured as CONFIG's server. Not on Windows,
+ * which cannot bind a socket shared. */
+export let accept = fn(listener: Socket, config: Config): Socket {
+  acceptWithin(listener, config, -1) as Socket
+};
