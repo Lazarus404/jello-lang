@@ -15,9 +15,11 @@ import type { Inbox } from std.concurrent.Process;
 
 load {
   net_udp_bind,
+  net_udp_connect,
   net_receive_from,
   net_send_to,
   net_send_to_address,
+  net_send,
   net_close,
   net_local_host,
   net_local_port,
@@ -29,10 +31,12 @@ load {
 } from vm;
 
 let _bind: (Bytes, I32, Bool) -> Dynamic = net_udp_bind;
+let _connect: (Bytes, I32, Bytes, I32, Bool) -> Dynamic = net_udp_connect;
 // Its last argument, when not 0, lets a message reaching the inbox end the wait.
 let _receiveFrom: (Dynamic, I32, I32, I32) -> Bytes = net_receive_from;
 let _sendToHost: (Dynamic, Bytes, Bytes, I32) -> Bool = net_send_to;
 let _sendToAddress: (Dynamic, Bytes, Bytes) -> Bool = net_send_to_address;
+let _send: (Dynamic, Bytes) -> Bool = net_send;
 let _close: (Dynamic) -> Bool = net_close;
 let _localHost: (Dynamic) -> Bytes = net_local_host;
 let _localPort: (Dynamic) -> I32 = net_local_port;
@@ -97,6 +101,10 @@ export prototype Socket {
   sendToHost(data: Bytes, host: Bytes, port: I32) {
     if (!_sendToHost(this.handle, data, host, port)) { _raise(); };
   };
+  // Sends DATA to this socket's connected peer, as one datagram.
+  send(data: Bytes) {
+    if (!_send(this.handle, data)) { _raise(); };
+  };
   /* The next datagram, up to MAX bytes of it, waiting for one as long as it
    * takes. */
   receive(max: I32): Datagram { this.receiveWithin(max, -1) as Datagram };
@@ -138,4 +146,15 @@ export let bind = fn(host: Bytes, port: I32, shared: Bool = false): Socket {
   let s = _bind(host, port, shared);
   if (s == null) { _raise(); };
   new Socket(s)
+};
+
+/* A socket connected to HOST and PORT. It binds LOCAL_HOST and LOCAL_PORT first, empty and 0 for
+ * any local address and free port. A connected socket receives only that peer's datagrams; `send`
+ * sends to it without resolving an address. */
+export let connect = fn(
+  host: Bytes, port: I32, localHost: Bytes = "", localPort: I32 = 0, shared: Bool = false
+): Socket {
+  let socket = _connect(host, port, localHost, localPort, shared);
+  if (socket == null) { _raise(); };
+  new Socket(socket)
 };

@@ -1,0 +1,25 @@
+// expect: pong|true
+// A shared socket bound to a listener address and connected to one peer receives only that peer.
+// schedulers: 4
+import std.concurrent.Process as Process;
+import type { Inbox } from std.concurrent.Process;
+import std.net.Udp as Udp;
+
+let run = fn(): Bytes {
+  let listener = Udp.bind("127.0.0.1", 0, true);
+  let peer = Udp.bind("127.0.0.1", 0);
+  let other = Udp.bind("127.0.0.1", 0);
+  let connected = Udp.connect("127.0.0.1", peer.port(), "127.0.0.1", listener.port(), true);
+  peer.sendToHost("ping", "127.0.0.1", listener.port());
+  let initial = connected.receive(64).data;
+  connected.send(initial == "ping" ? "pong" : "bad");
+  other.sendToHost("noise", "127.0.0.1", listener.port());
+  let pong = peer.receive(64).data;
+  let quiet = connected.receiveWithin(64, 20) == null;
+  connected.close();
+  other.close();
+  peer.close();
+  listener.close();
+  pong + "|" + Std.string(quiet)
+};
+run()

@@ -1,0 +1,23 @@
+// expect: ok
+// Connected UDP filters other peers and sends without a destination lookup.
+import std.net.Udp as Udp;
+
+let run = fn(): Bytes {
+  let server = Udp.bind("127.0.0.1", 0);
+  let client = Udp.connect("127.0.0.1", server.port());
+  let other = Udp.bind("127.0.0.1", 0);
+  client.send("ping");
+  let request = server.receive(64);
+  System.assert(Bytes.eq(request.data, "ping"));
+  server.sendTo("pong", request.address);
+  other.sendToHost("noise", "127.0.0.1", client.port());
+  System.assert(Bytes.eq(client.receive(64).data, "pong"));
+  System.assert(client.receiveWithin(64, 20) == null);
+  client.send("");
+  System.assert(server.receive(64).data.len() == 0);
+  client.close();
+  other.close();
+  server.close();
+  "ok"
+};
+run()
