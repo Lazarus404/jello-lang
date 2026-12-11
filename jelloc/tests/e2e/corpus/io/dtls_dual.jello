@@ -1,0 +1,24 @@
+// expect: pong:ping
+// A DTLS server bound to every address gives an IPv4 client a socket of its own on that port.
+import std.concurrent.Process as Process;
+import type { Inbox } from std.concurrent.Process;
+import std.net.Dtls as Dtls;
+import std.net.Udp as Udp;
+let cert = "-----BEGIN CERTIFICATE-----\nMIIBbDCCAROgAwIBAgIUQ01KFqZ/08vti9GzO0NtOCVe0qowCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJMTI3LjAuMC4xMB4XDTI2MTIxMTExNTE1MFoXDTM2MTIwODEx\nNTE1MFowFDESMBAGA1UEAwwJMTI3LjAuMC4xMFkwEwYHKoZIzj0CAQYIKoZIzj0D\nAQcDQgAEFq73W9NliMKVo+7Kfe3bfdJXk9lBXOH9jQ7YQN4lT1vfsdShaPvzcaTY\nL6qfbijwiDZ+mTFr5Ok3YgCkT9m8lKNDMEEwHQYDVR0OBBYEFHaq6M83o0NesUBr\n+xDk4DYhERVcMA8GA1UdEwEB/wQFMAMBAf8wDwYDVR0RBAgwBocEfwAAATAKBggq\nhkjOPQQDAgNHADBEAiBcytL42vhIV/3Na6WGfECaVmq5izHlMpFnt4YTR7VQ2gIg\nF/lNUVIxIJ9BhJUFim047/BLF0imDGBYQxE6XT3ocaY=\n-----END CERTIFICATE-----\n";
+let key = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgtWoZb5Yomg/sm5k2\nup4JWAPSxVdn1C64eSyZSl1kpuihRANCAAQWrvdb02WIwpWj7sp97dt90leT2UFc\n4f2NDthA3iVPW9+x1KFo+/NxpNgvqp9uKPCINn6ZMWvk6TdiAKRP2byU\n-----END PRIVATE KEY-----\n";
+let run = fn(): Bytes {
+  let server = Dtls.server(cert, key);
+  let listener = Udp.bind("", 0, true);
+  let port = listener.port();
+  Process.spawn<I32>(fn(_: Inbox<I32>) {
+    let s = Dtls.accept(listener, server);
+    s.send("pong:" + s.receive(64).data);
+    s.close();
+  });
+  let c = Dtls.connect("127.0.0.1", port, Dtls.client(cert));
+  c.send("ping");
+  let got = c.receive(64).data;
+  c.close();
+  got
+};
+run()

@@ -16,6 +16,9 @@ import type { Inbox } from std.concurrent.Process;
 load {
   net_udp_bind,
   net_udp_connect,
+  net_udp_dont_fragment,
+  net_udp_hop_limit,
+  net_udp_traffic_class,
   net_receive_from,
   net_send_to,
   net_send_to_address,
@@ -34,6 +37,9 @@ load {
 
 let _bind: (Bytes, I32, Bool) -> Dynamic = net_udp_bind;
 let _connect: (Bytes, I32, Bytes, I32, Bool) -> Dynamic = net_udp_connect;
+let _dontFragment: (Dynamic, Bool) -> Bool = net_udp_dont_fragment;
+let _hopLimit: (Dynamic, I32) -> Bool = net_udp_hop_limit;
+let _trafficClass: (Dynamic, I32) -> Bool = net_udp_traffic_class;
 // Its last argument, when not 0, lets a message reaching the inbox end the wait.
 let _receiveFrom: (Dynamic, I32, I32, I32) -> Bytes = net_receive_from;
 let _sendToHost: (Dynamic, Bytes, Bytes, I32) -> Bool = net_send_to;
@@ -147,6 +153,13 @@ export prototype Socket {
   peerPort(): I32 { _peerPort(this.handle) };
   // Closes it; whether it was open.
   close(): Bool { _close(this.handle) };
+  /* Sets or clears the don't-fragment bit on datagrams sent, false where the
+   * platform cannot. */
+  dontFragment(on: Bool): Bool { _dontFragment(this.handle, on) };
+  // Sets the IPv4 TTL or IPv6 hop limit, 1 to 255, of datagrams sent.
+  hopLimit(n: I32): Bool { _hopLimit(this.handle, n) };
+  // Sets the IPv4 TOS or IPv6 traffic class, 0 to 255, of datagrams sent.
+  trafficClass(n: I32): Bool { _trafficClass(this.handle, n) };
 };
 
 /* A socket bound to HOST, empty for every address, and PORT, 0 for any free

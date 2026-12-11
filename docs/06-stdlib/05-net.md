@@ -165,12 +165,18 @@ run()
 | `peerHost(): Bytes` | the numeric host of its connected peer, or of the last datagram's sender; `""` before either |
 | `peerPort(): I32` | the port of that peer; -1 before there is one |
 | `close(): Bool` | closes it; whether it was open |
+| `dontFragment(on: Bool): Bool` | sets or clears the don't-fragment bit on datagrams sent; `false` where the platform cannot |
+| `hopLimit(n: I32): Bool` | sets the IPv4 TTL or IPv6 hop limit, 1 to 255, of datagrams sent; `false` if it cannot |
+| `trafficClass(n: I32): Bool` | sets the IPv4 TOS or IPv6 traffic class, 0 to 255, of datagrams sent; `false` if it cannot |
 
 A `Datagram` has `data: Bytes` and `address: Address`, the socket address of its sender.
 `Address` is a record, `{ raw: Bytes }`, holding that address as the system gives it; `==`
 compares it structurally, so it may be a `HashMap` key, as for sessions per peer. `hostOf` and
 `portOf` decode it only when asked. `receiveOr` waits as `readOr` does, giving an
 `Event<M> { Datagram(value: Datagram); Message(value: M); }`.
+
+An IPv6 host, such as `"::"`, takes IPv6 only, so `"0.0.0.0"` and `"::"` may share a port: the
+portable way to serve both families, for `Tcp.listen` too. `""` always takes IPv4.
 
 Passing `shared: true` asks the platform for `SO_REUSEPORT`; the default remains exclusive. Linux
 distributes UDP traffic among shared sockets, while BSD and macOS do not promise that distribution.

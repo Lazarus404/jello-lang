@@ -1,0 +1,36 @@
+// expect: split:v4-null every:v4 tcp:true options:true true true range:false false false
+// "::" takes IPv6 only, so "0.0.0.0" shares its port and gets the IPv4 datagrams; "" takes IPv4,
+// for UDP and TCP; options take in-range values and refuse others.
+import std.net.Tcp as Tcp;
+import std.net.Udp as Udp;
+import type { Datagram } from std.net.Udp;
+
+let text = fn(d: ?Datagram): Bytes {
+  match (d) { null => "null", x => x.data }
+};
+
+let v6 = Udp.bind("::", 0);
+let v4 = Udp.bind("0.0.0.0", v6.port());
+let out4 = Udp.bind("127.0.0.1", 0);
+let out6 = Udp.bind("::1", 0);
+out4.sendToHost("v4", "127.0.0.1", v6.port());
+let split = text(v4.receiveWithin(16, 500)) + "-" + text(v6.receiveWithin(16, 50));
+
+let every = Udp.bind("", 0);
+out4.sendToHost("v4", "127.0.0.1", every.port());
+let reached = text(every.receiveWithin(16, 500));
+
+let listener = Tcp.listen("", 0);
+let client = Tcp.connect("127.0.0.1", listener.port());
+let accepted = listener.accept();
+let tcp = accepted.localHost() != "";
+
+let options = [out4.hopLimit(32), out4.trafficClass(16), out4.dontFragment(true)];
+out4.dontFragment(false);
+let range = [out4.hopLimit(0), out4.hopLimit(256), out6.trafficClass(-1)];
+for (s in [v6, v4, out4, out6, every]) { s.close(); }
+client.close();
+accepted.close();
+listener.close();
+"split:" + split + " every:" + reached + " tcp:" + Std.string(tcp) + " options:"
+  + options.map(fn(b: Bool): Bytes { Std.string(b) }).join(" ") + " range:" + range.map(fn(b: Bool): Bytes { Std.string(b) }).join(" ")
