@@ -139,6 +139,12 @@ static uint32_t wait_read(jello_vm* vm, int i, int32_t ms) {
   return ready;
 }
 
+static uint32_t wait_any_read(jello_vm* vm, const int* fds, uint32_t n, int32_t ms, uint32_t* index) {
+  uint32_t ready = 99;
+  assert(proc_poll_wait_any(vm, fds, n, proc_deadline(ms), index, &ready) == JELLO_TRAP_NONE);
+  return ready;
+}
+
 /* A write wakes each reader, parked meanwhile. */
 static void readers(jello_vm* vm, int check_parked) {
   jello_process* ps[NPAIRS];
@@ -183,6 +189,19 @@ static void check(jello_vm* vm, const char* mode) {
   uint32_t ready = 0;
   assert(proc_poll_wait(vm, pairs[0][1], PROC_FD_WRITE, 0, &ready) == 0);
   assert(ready == PROC_FD_WRITE);
+
+  /* One process can wait on several descriptors: the first readable one wins, the other's
+   * registration is removed so it can be waited on again, and an edge for data already read
+   * leaves nothing ready. */
+  int fds[] = {pairs[0][0], pairs[1][0]};
+  uint32_t index = 99;
+  for(int i = 1; i >= 0; i--) {
+    put(i);
+    usleep(WAIT_MS * 1000u / 5u); /* For the poller's thread to find it first. */
+    assert(wait_any_read(vm, fds, 2, WAIT_MS, &index) == PROC_FD_READ && index == (uint32_t)i);
+    drain(i);
+  }
+  assert(wait_any_read(vm, fds, 2, 0, &index) == 0);
 
   /* A deadline ends another process's wait with nothing ready. */
   jello_process* p = spawn(vm, 1u + NPAIRS);

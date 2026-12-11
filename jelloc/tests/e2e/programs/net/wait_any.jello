@@ -1,0 +1,88 @@
+// expect: udp:1 both:1 stale:timeout stream:0 message:go timeout stopped
+// schedulers: 4
+import std.concurrent.Process as Process;
+import type { Exit, Inbox } from std.concurrent.Process;
+import std.net.Tcp as Tcp;
+import std.net.Udp as Udp;
+import std.net.Wait as Wait;
+import type { Ready } from std.net.Wait;
+
+let pair = fn() {
+  let listener = Tcp.listen("127.0.0.1", 0);
+  let client = Tcp.connect("127.0.0.1", listener.port());
+  let server = listener.accept();
+  listener.close();
+  (client, server)
+};
+
+let inbox = new Inbox<Bytes>();
+let me = Process.self<Bytes>(inbox);
+let first = Udp.bind("127.0.0.1", 0);
+let second = Udp.bind("127.0.0.1", 0);
+second.sendToHost("two", "127.0.0.1", second.port());
+let udp = match (Wait.any<Bytes>([Wait.udp(first), Wait.udp(second)], inbox, 1000)) {
+  Socket(i) => "udp:" + Std.string(i),
+  _ => "bad",
+};
+second.receive(64);
+
+// Two sockets ready at once: the one not taken stays ready for the next wait.
+first.sendToHost("a", "127.0.0.1", first.port());
+second.sendToHost("b", "127.0.0.1", second.port());
+Process.sleep(20);
+let both = match (Wait.any<Bytes>([Wait.udp(first), Wait.udp(second)], inbox, 1000)) {
+  Socket(i) => {
+    (i == 0 ? first : second).receive(64);
+    match (Wait.any<Bytes>([Wait.udp(first), Wait.udp(second)], inbox, 1000)) {
+      Socket(j) => {
+        (j == 0 ? first : second).receive(64);
+        "both:" + Std.string(i + j)
+      },
+      _ => "lost",
+    }
+  },
+  _ => "bad",
+};
+
+// A datagram read without waiting leaves nothing for a later wait to report.
+first.sendToHost("s", "127.0.0.1", first.port());
+Process.sleep(20);
+first.receive(64);
+let stale = match (Wait.any<Bytes>([Wait.udp(first)], inbox, 20)) {
+  Timeout => "stale:timeout",
+  _ => "stale:ready",
+};
+
+let (client, stream) = pair();
+client.write("one");
+let other = Udp.bind("127.0.0.1", 0);
+let streamReady = match (Wait.any<Bytes>([Wait.stream(stream), Wait.udp(other)], inbox, 1000)) {
+  Socket(i) => "stream:" + Std.string(i),
+  _ => "bad",
+};
+stream.read(64);
+
+me.send("go");
+let message = match (Wait.any<Bytes>([Wait.udp(first)], inbox, 1000)) {
+  Message(value) => "message:" + value,
+  _ => "bad",
+};
+let timeout = match (Wait.any<Bytes>([Wait.udp(first)], inbox, 20)) {
+  Timeout => "timeout",
+  _ => "bad",
+};
+let waiting = Process.spawn<Bytes>(fn(waiter: Inbox<Bytes>) {
+  let idle = Udp.bind("127.0.0.1", 0);
+  me.send("parked");
+  Wait.any<Bytes>([Wait.udp(idle)], waiter);
+});
+inbox.receive();
+Process.sleep(20);
+waiting.stop();
+let stopped = match (waiting.join()) { Stopped => "stopped", _ => "bad" };
+first.close();
+second.close();
+other.close();
+client.close();
+stream.close();
+`${udp} ${both} ${stale} ${streamReady} ${message} ${timeout} ${stopped}`

@@ -276,6 +276,55 @@ shared binding throws there, so neither `accept` nor `acceptWithin` can be reach
 | `acceptWithin(listener: Udp.Socket, config: Config, ms: I32): ?Udp.Socket` | the same, or `null` when none comes in time; not on Windows |
 | `handshakeWithin(socket: Udp.Socket, ms: I32): Bool` | finishes the socket's handshake: `true` once done, at once if it was, or `false`, with the socket closed, once `ms` pass |
 
+## std.net.Wait
+
+`readOr` and `receiveOr` wait on one socket and the inbox. A process that owns several sockets,
+such as a relay with a socket on each side, waits on all of them at once with `Wait.any`:
+
+```text
+export enum Ready<M> { Socket(index: I32); Message(value: M); Timeout; }
+```
+
+`Socket(index)` names the first source, in the array's order, that a read would find something
+on: data, the other end closing, or an error. The others are left as they are, for the next wait.
+A socket is ready only when it is ready now, never because of data already read. A TLS or DTLS
+source is also ready when its session holds data from a record already received; a secured
+socket can also be ready with only part of a record, and its read then waits for the rest.
+`Message` comes only when no socket is ready, and `Timeout` once `ms` pass, if `ms` is not -1.
+The sources must belong to the waiting process, and none may appear twice.
+
+| Function | Description |
+| --- | --- |
+| `udp(socket: Udp.Socket): Source` | a UDP or DTLS socket to wait on |
+| `stream(stream: Tcp.Stream): Source` | a TCP or TLS stream to wait on |
+| `listener(listener: Tcp.Listener): Source` | a listener, ready when a connection is waiting |
+| `any<M>(sources: Array<Source>, inbox: Inbox<M>, ms: I32 = -1): Ready<M>` | waits for the first ready source, a message, or `ms` |
+
+```jello
+// expect: 1:two 0:one
+import type { Inbox } from std.concurrent.Process;
+import std.net.Udp as Udp;
+import std.net.Wait as Wait;
+
+let run = fn(): Bytes {
+  let sockets = [Udp.bind("127.0.0.1", 0), Udp.bind("127.0.0.1", 0)];
+  let inbox = new Inbox<Bytes>();
+  sockets[1].sendToHost("two", "127.0.0.1", sockets[1].port());
+  let seen: Array<Bytes> = [];
+  for (_ in [1, 2]) {
+    match (Wait.any<Bytes>([Wait.udp(sockets[0]), Wait.udp(sockets[1])], inbox, 1000)) {
+      Socket(i) => {
+        seen.push(Std.string(i) + ":" + sockets[i].receive(64).data);
+        sockets[0].sendToHost("one", "127.0.0.1", sockets[0].port());
+      },
+      _ => seen.push("none"),
+    };
+  }
+  seen.join(" ")
+};
+run()
+```
+
 ## std.net.Http
 
 An HTTP/1.1 server, which runs a process for each connection and keeps it open for request after
