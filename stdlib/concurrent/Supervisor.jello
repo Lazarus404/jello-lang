@@ -131,14 +131,14 @@ export let start = fn(
       running.push(launch(i));
       i++;
     }
-    let times = Array.new<I32>(0);
+    let times = Array.new<I64>(0);
 
     while (true) {
       match (inbox.receive()) {
         Finished(k, started, exit) => {
           if ((started == starts[k]) && _restarts(children[k].restart, exit)) {
             let now = Process.now();
-            times = times.filter(fn(t: I32): Bool { now - t < within });
+            times = times.filter(fn(t: I64): Bool { now - t < within as I64 });
             times.push(now);
 
             if (times.len() > max) {

@@ -96,7 +96,7 @@ Std.string(seen) + " " + Std.string(count)
 | `self<M>(inbox: Inbox<M>): Process<M>` | the process whose inbox is `inbox`, as a handle others can send to |
 | `yield()` | lets every process waiting to run run first |
 | `sleep(ms: I32)` | parks for `ms` |
-| `now(): I32` | the milliseconds since processes were first used; it wraps after 24 days |
+| `now(): I64` | the milliseconds since processes were first used |
 
 A new process runs after those already waiting to run. Its body is copied into it as a message
 is, so what the body captures is a copy too. `spawnOnMain` is for libraries that must be called on

@@ -26,7 +26,7 @@ check() {
   fi
 }
 
-for name in process_args process_exit; do
+for name in process_args process_exit process_clock; do
   "${JLO_TOOL}" asm "${STDDIR}/${name}.jlo.txt" -o "${TMP}/${name}.jlo"
 done
 for flag in "" --no-jit --require-jit; do
@@ -35,6 +35,7 @@ for flag in "" --no-jit --require-jit; do
   check process_args 1 "jello: trap TYPE_MISMATCH in function 0 at pc 3
 jello: native args_get failed: index out of range" "${flag}"
   check process_exit 3 "" "${flag}"
+  JELLO_TEST_PROCESS_CLOCK_OFFSET_MS=2147483648 check process_clock 0 "true" "${flag}"
 done
 
 if [[ ${failures} -gt 0 ]]; then
