@@ -1,0 +1,66 @@
+// expect: plain:true opted:true event:true dropped:true sends:true wait:true connected:false
+/* ICMP errors reach a UDP socket only once it asks for them, and only on Linux: then receiveOr and
+ * Wait.any report them, while plain receives drop them and sends to other peers still go out. */
+import std.concurrent.Process as Process;
+import std.net.Udp as Udp;
+import std.net.Wait as Wait;
+import { os } from std.sys.Platform;
+import type { Inbox } from std.concurrent.Process;
+import type { Socket } from std.net.Udp;
+
+let run = fn(): Bytes {
+  let linux = os() == "linux";
+  let inbox = new Inbox<Bytes>();
+  let open = Udp.bind("127.0.0.1", 0);
+  let closed = Udp.bind("127.0.0.1", 0);
+  let port = closed.port();
+  closed.close();
+  // Sends one datagram to the closed port, and gives its ICMP error time to come back.
+  let refuse = fn(socket: Socket) {
+    socket.sendToHost("x", "127.0.0.1", port);
+    Process.sleep(50);
+  };
+  let delivered = fn(socket: Socket): Bool {
+    socket.sendToHost("y", "127.0.0.1", open.port());
+    match (open.receiveWithin(16, 500)) { null => false, d => d.data == "y" }
+  };
+
+  let plain = Udp.bind("127.0.0.1", 0);
+  refuse(plain);
+  let quiet = plain.receiveOrWithin(inbox, 16, 50) == null && plain.unreachable() == null;
+  let plainOk = quiet && delivered(plain);
+  plain.close();
+
+  let socket = Udp.bind("127.0.0.1", 0);
+  let opted = socket.reportUnreachable(true) == linux;
+  refuse(socket);
+  let event = match (socket.receiveOrWithin(inbox, 16, 500)) {
+    null => !linux,
+    Unreachable(error) => linux && Udp.portOf(error.address) == port && error.kind == 3,
+    _ => false,
+  };
+  refuse(socket);
+  let dropped = delivered(socket) && socket.receiveWithin(16, 50) == null;
+  let sends = true;
+  for (_ in [1, 2, 3]) {
+    refuse(socket);
+    sends = sends && delivered(socket);
+  }
+  while (socket.unreachable() != null) {}
+  refuse(socket);
+  let wait = match (Wait.any<Bytes>([Wait.udp(socket)], inbox, 500)) {
+    Unreachable(error) => linux && Udp.portOf(error.address) == port,
+    Timeout => !linux,
+    _ => false,
+  };
+  socket.close();
+
+  let peer = Udp.connect("127.0.0.1", open.port());
+  let connected = peer.reportUnreachable(true);
+  peer.close();
+  open.close();
+  let show = fn(b: Bool): Bytes { Std.string(b) };
+  "plain:" + show(plainOk) + " opted:" + show(opted) + " event:" + show(event) + " dropped:"
+    + show(dropped) + " sends:" + show(sends) + " wait:" + show(wait) + " connected:" + show(connected)
+};
+run()

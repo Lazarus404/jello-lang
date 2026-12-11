@@ -1,7 +1,7 @@
 package std.net;
 
 import type { Inbox } from std.concurrent.Process;
-import type { Socket } from std.net.Udp;
+import type { Socket, Unreachable } from std.net.Udp;
 import type { Listener, Stream } from std.net.Tcp;
 
 load { net_wait_any } from vm;
@@ -14,9 +14,17 @@ export let udp = fn(socket: Socket): Source { Source.Udp(socket.handle) };
 export let stream = fn(socket: Stream): Source { Source.Stream(socket.handle) };
 export let listener = fn(socket: Listener): Source { Source.Listener(socket.handle) };
 
-export enum Ready<M> { Socket(index: I32); Message(value: M); Timeout; }
+export enum Ready<M> { Socket(index: I32); Unreachable(value: Unreachable); Message(value: M); Timeout; }
 
 export let any<M> = fn(sources: Array<Source>, inbox: Inbox<M>, ms: I32 = -1): Ready<M> {
   let ready = _any(sources as Dynamic, ms);
-  ready >= 0 ? Ready.Socket(ready) : ready == -1 ? Ready.Message(inbox.receive()) : Ready.Timeout
+  if (ready < 0) { return ready == -1 ? Ready.Message(inbox.receive()) : Ready.Timeout; };
+
+  match (sources[ready]) {
+    Udp(handle) => match (new Socket(handle).unreachable()) {
+      null => Ready.Socket(ready),
+      error => Ready.Unreachable(error),
+    },
+    _ => Ready.Socket(ready),
+  }
 };

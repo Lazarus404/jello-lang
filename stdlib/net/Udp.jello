@@ -19,6 +19,8 @@ load {
   net_udp_dont_fragment,
   net_udp_hop_limit,
   net_udp_traffic_class,
+  net_udp_report_unreachable,
+  net_udp_unreachable,
   net_receive_from,
   net_send_to,
   net_send_to_address,
@@ -40,6 +42,8 @@ let _connect: (Bytes, I32, Bytes, I32, Bool) -> Dynamic = net_udp_connect;
 let _dontFragment: (Dynamic, Bool) -> Bool = net_udp_dont_fragment;
 let _hopLimit: (Dynamic, I32) -> Bool = net_udp_hop_limit;
 let _trafficClass: (Dynamic, I32) -> Bool = net_udp_traffic_class;
+let _reportUnreachable: (Dynamic, Bool) -> Bool = net_udp_report_unreachable;
+let _unreachable: (Dynamic) -> Bytes = net_udp_unreachable;
 // Its last argument, when not 0, lets a message reaching the inbox end the wait.
 let _receiveFrom: (Dynamic, I32, I32, I32) -> Bytes = net_receive_from;
 let _sendToHost: (Dynamic, Bytes, Bytes, I32) -> Bool = net_send_to;
@@ -60,6 +64,7 @@ let _errorText: (I32) -> Bytes = net_error_text;
 let _TIMED_OUT = -1;
 // What net_error says when a message reached the inbox before any datagram.
 let _MESSAGE = -3;
+let _UNREACHABLE = -4;
 
 // Throws why the last call failed.
 let _raise = fn() { throw _errorText(_error()); };
@@ -92,11 +97,32 @@ export prototype Datagram {
   };
 };
 
-// What receiveOr gives: the datagram received, or the message that came first.
+/* An ICMP error for a datagram sent: the address it was sent to, and the ICMP
+ * type and code. */
+export typedef Unreachable = {
+  let address: Address;
+  let kind: I32;
+  let code: I32;
+};
+
+/* What receiveOr gives: the datagram received, an ICMP error, or the message
+ * that came first. */
 export enum Event<M> {
   Datagram(value: Datagram);
+  Unreachable(value: Unreachable);
   Message(value: M);
 }
+
+let _takeUnreachable = fn(handle: Dynamic): ?Unreachable {
+  let raw = _unreachable(handle);
+  if (Bytes.len(raw) == 0) { return null; };
+  let len = Bytes.get_u8(raw, 0);
+  {
+    address: { raw: Bytes.slice(raw, 1, len) },
+    kind: Bytes.get_u8(raw, len + 1),
+    code: Bytes.get_u8(raw, len + 2),
+  }
+};
 
 // A bound UDP socket.
 export typedef Socket = { let handle: Dynamic; };
@@ -138,6 +164,7 @@ export prototype Socket {
     let data = _receiveFrom(this.handle, max, ms, 1);
     let code = Bytes.len(data) == 0 ? _error() : 0;
     if (code == _MESSAGE) { return Event.Message(inbox.receive()); };
+    if (code == _UNREACHABLE) { return Event.Unreachable(_takeUnreachable(this.handle) as Unreachable); };
     if ((code != 0) && (code != _TIMED_OUT)) { throw _errorText(code); };
     code == 0 ? Event.Datagram(new Datagram(data, _sender(this.handle)))
       : null
@@ -160,6 +187,12 @@ export prototype Socket {
   hopLimit(n: I32): Bool { _hopLimit(this.handle, n) };
   // Sets the IPv4 TOS or IPv6 traffic class, 0 to 255, of datagrams sent.
   trafficClass(n: I32): Bool { _trafficClass(this.handle, n) };
+  /* Lets ICMP errors for the datagrams this unconnected socket sends reach
+   * receiveOr, Wait.any and unreachable, or stops them; false where the
+   * platform cannot, which is everywhere but Linux. */
+  reportUnreachable(on: Bool): Bool { _reportUnreachable(this.handle, on) };
+  // The oldest ICMP error waiting, once reportUnreachable lets them in.
+  unreachable(): ?Unreachable { _takeUnreachable(this.handle) };
 };
 
 /* A socket bound to HOST, empty for every address, and PORT, 0 for any free
