@@ -1,0 +1,75 @@
+// expect: null null null str:nUlL bool:true bool:false str:tRUE int:-12 int:31 int:15 str:-0x1F
+// expect: float:0.5 float:1000.0 float:1.0 float:-Infinity float:NaN str:1.2.3 str:1e str:1_000 str:7
+// expect: str:123 int:7 float:3.0 str:12 str:yes str:
+// expect: {realm:str:example.org,listeners:[{transport:str:udp,port:int:3478},{transport:str:tls,port:int:5349}],relay:{min:int:49152,max:int:65535},users:{alice:str:secret},quota:{min:int:49152,max:int:65535}}
+// expect: [int:1,[int:2,[int:3]],{a:[]}] {[int:1]:str:seq,int:2:str:int} null
+// expect: Yaml.parse: duplicate key Yaml.Str("a")
+// expect: Yaml.parse: duplicate key Yaml.Int(1)
+// expect: Yaml.parse: line 1, column 6: did not find expected node content
+// expect: Yaml.parse: integer out of range: 9223372036854775808
+// expect: Yaml.parse: 'yes' is not a valid !!bool
+// expect: Yaml.parse: unsupported tag !custom
+// expect: Yaml.parse: unsupported tag !!map on a seq
+// expect: Yaml.parse: unknown anchor x
+// expect: Yaml.parse: expected one document
+// expect: Yaml.parse: nested deeper than 1000
+/* Scalars resolve by YAML 1.2's core schema and its tags; block and flow
+ * collections nest, aliases share their anchor's value, and malformed input,
+ * duplicate keys, other tags and too deep nesting throw. */
+import std.core.Yaml as Yaml;
+import type { Yaml } from std.core.Yaml;
+
+let show: ?((Yaml) -> Bytes) = null;
+show = fn(value: Yaml): Bytes {
+  let each = show as (Yaml) -> Bytes;
+  match (value) {
+    Null => "null",
+    Bool(v) => "bool:" + Std.string(v),
+    Int(v) => "int:" + Std.string(v),
+    Float(v) => "float:" + Std.string(v),
+    Str(v) => "str:" + v,
+    Seq(items) => "[" + items.map(each).join(",") + "]",
+    Map(entries) => "{" + entries.map(fn(e: Tuple<Yaml, Yaml>): Bytes {
+      let key = match (e.0) { Str(name) => name, k => each(k) };
+      key + ":" + each(e.1)
+    }).join(",") + "}",
+  }
+};
+let scalar = fn(text: Bytes): Bytes { (show as (Yaml) -> Bytes)(Yaml.get(Yaml.parse("v: " + text), "v") as Yaml) };
+let error = fn(text: Bytes): Bytes { try { Yaml.parse(text); "no error" } catch (e) { Std.string(e) } };
+
+let scalars = ["", "~", "NULL", "nUlL", "True", "FALSE", "tRUE", "-12", "0x1F", "0o17", "-0x1F",
+  ".5", "1e3", "1.", "-.INF", ".NaN", "1.2.3", "1e", "1_000", "'7'",
+  "!!str 123", "!!int \"7\"", "!!float 3", "! 12", "yes", "\"\""];
+let lines = [scalars.slice(0, 11), scalars.slice(11, 9), scalars.slice(20, 6)]
+  .map(fn(part: Array<Bytes>): Bytes { part.map(scalar).join(" ") });
+
+let config = Yaml.parse([
+  "realm: example.org",
+  "listeners:",
+  "  - transport: udp",
+  "    port: 3478",
+  "  - {transport: tls, port: 5349}",
+  "relay: &ports",
+  "  min: 49152",
+  "  max: 65535",
+  "users:",
+  "  alice: secret",
+  "quota: *ports",
+].join("\n"));
+let nested = Yaml.parse("- 1\n- [2, [3]]\n- {a: []}\n");
+let keys = Yaml.parse("? [1]\n: seq\n2: int\n");
+
+let deep = "";
+let depth = 0;
+while (depth < 1001) {
+  deep = "[" + deep + "]";
+  depth++;
+}
+
+let errors = [error("a: 1\na: 2"), error("{1: a, 1: b}"), error("{a: [}"),
+  error("n: 9223372036854775808"), error("b: !!bool yes"), error("c: !custom x"),
+  error("!!map [1]"), error("*x"), error("a\n---\nb"), error(deep)];
+lines.join("\n") + "\n" + (show as (Yaml) -> Bytes)(config) + "\n"
+  + (show as (Yaml) -> Bytes)(nested) + " " + (show as (Yaml) -> Bytes)(keys) + " "
+  + (show as (Yaml) -> Bytes)(Yaml.parse("")) + "\n" + errors.join("\n")

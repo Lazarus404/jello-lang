@@ -1,0 +1,297 @@
+package std.core;
+
+/* YAML 1.2 values, parsed by std.jdll's vendored libyaml and resolved by the
+ * core schema: a plain scalar is null, a boolean, an integer or a float only in
+ * that schema's exact forms, and a string otherwise, as every quoted scalar is.
+ * The core tags (!!str, !!int, !!float, !!bool, !!null, !!seq, !!map) are
+ * honoured and others refused; aliases resolve to their anchor's value. */
+
+import type { HashMap } from std.core.HashMap;
+
+load { yaml_parse_events, integer_valid, integer_parse, float_parse } from std;
+
+export enum Yaml {
+  Null;
+  Bool(v: Bool);
+  Int(v: I64);
+  Float(v: F64);
+  Str(v: Bytes);
+  Seq(items: Array<Yaml>);
+  Map(entries: Array<Tuple<Yaml, Yaml>>);
+}
+
+let _events: (Bytes) -> Bytes = yaml_parse_events;
+let _integerValid: (Bytes, I32, Bool) -> Bool = integer_valid;
+let _integer: (Bytes) -> I64 = integer_parse;
+let _float: (Bytes) -> F64 = float_parse;
+
+let _CORE = "tag:yaml.org,2002:";
+// Nesting deeper than this many levels throws, rather than exhausting the stack.
+let _MAX_DEPTH = 1000;
+
+let _fail = fn(message: Bytes) { throw "Yaml.parse: " + message; };
+
+let _u32 = fn(raw: Bytes, at: I32): I32 { Bytes.readI32Be(raw, at) };
+
+// The text at AT and the offset after it.
+let _text = fn(raw: Bytes, at: I32): Tuple<Bytes, I32> {
+  let len = _u32(raw, at);
+  (Bytes.slice(raw, at + 4, len), at + 4 + len)
+};
+
+let _isDigit = fn(b: I32): Bool { b >= 48 && b <= 57 };
+let _isOctal = fn(b: I32): Bool { b >= 48 && b <= 55 };
+
+let _isHex = fn(b: I32): Bool {
+  _isDigit(b) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102)
+};
+
+// The end of the run of bytes from AT that ACCEPT takes.
+let _run = fn(text: Bytes, at: I32, accept: (I32) -> Bool): I32 {
+  let i = at;
+  while (i < text.len() && accept(text.get(i))) { i++; }
+  i
+};
+
+// AT, past a sign if one is there.
+let _sign = fn(text: Bytes, at: I32): I32 {
+  at < text.len() && (text.get(at) == 43 || text.get(at) == 45) ? at + 1 : at
+};
+
+/* TEXT, after its two-byte prefix, as an integer in BASE, which needs every
+ * byte to be a digit ACCEPT takes; null when it is not. */
+let _radix = fn(text: Bytes, base: I32, accept: (I32) -> Bool): ?I64 {
+  if (text.len() < 3 || _run(text, 2, accept) != text.len()) { return null; };
+  let value: I64 = 0;
+  let limit: I64 = 9223372036854775807;
+  let i = 2;
+
+  while (i < text.len()) {
+    let b = text.get(i);
+    let digit = (_isDigit(b) ? b - 48 : (b | 32) - 87) as I64;
+    if (value > (limit - digit) / (base as I64)) { _fail("integer out of range: " + text); };
+    value = value * (base as I64) + digit;
+    i++;
+  }
+  value
+};
+
+// TEXT as a core-schema integer, or null when it has none of the forms.
+let _int = fn(text: Bytes): ?I64 {
+  if (Bytes.startsWith(text, "0x")) { return _radix(text, 16, _isHex); };
+  if (Bytes.startsWith(text, "0o")) { return _radix(text, 8, _isOctal); };
+  let start = _sign(text, 0);
+  if (start == text.len() || _run(text, start, _isDigit) != text.len()) { return null; };
+  if (!_integerValid(text, 64, false)) { _fail("integer out of range: " + text); };
+  _integer(text)
+};
+
+// Whether TEXT has the core schema's decimal float form.
+let _isDecimal = fn(text: Bytes): Bool {
+  let start = _sign(text, 0);
+  let end = _run(text, start, _isDigit);
+  let digits = end > start;
+
+  if (end < text.len() && text.get(end) == 46) {
+    let fraction = _run(text, end + 1, _isDigit);
+    digits = digits || fraction > end + 1;
+    end = fraction;
+  };
+
+  if (digits && end < text.len() && (text.get(end) | 32) == 101) {
+    let exponent = _sign(text, end + 1);
+    end = _run(text, exponent, _isDigit);
+    digits = end > exponent;
+  };
+  digits && end == text.len()
+};
+
+// TEXT as a core-schema float, or null when it has none of the forms.
+let _floatOf = fn(text: Bytes): ?F64 {
+  let unsigned = Bytes.slice(text, _sign(text, 0), text.len() - _sign(text, 0));
+
+  if (unsigned == ".inf" || unsigned == ".Inf" || unsigned == ".INF") {
+    return _float(Bytes.slice(text, 0, text.len() - unsigned.len()) + "inf");
+  };
+  if (text == ".nan" || text == ".NaN" || text == ".NAN") { return _float("nan"); };
+  _isDecimal(text) ? _float(text) : null
+};
+
+// A plain scalar's core-schema value.
+let _resolve = fn(text: Bytes): Yaml {
+  if (text == "" || text == "~" || text == "null" || text == "Null" || text == "NULL") {
+    return Yaml.Null;
+  };
+  if (text == "true" || text == "True" || text == "TRUE") { return Yaml.Bool(true); };
+  if (text == "false" || text == "False" || text == "FALSE") { return Yaml.Bool(false); };
+
+  match (_int(text)) {
+    null => {},
+    v => { return Yaml.Int(v); },
+  };
+
+  match (_floatOf(text)) {
+    null => Yaml.Str(text),
+    v => Yaml.Float(v),
+  }
+};
+
+// The core tag name of VALUE's kind.
+let _kind = fn(value: Yaml): Bytes {
+  match (value) {
+    Null => "null",
+    Bool(_) => "bool",
+    Int(_) => "int",
+    Float(_) => "float",
+    Str(_) => "str",
+    Seq(_) => "seq",
+    Map(_) => "map",
+  }
+};
+
+// TAG as written, with the core tags' prefix as !!.
+let _short = fn(tag: Bytes): Bytes {
+  Bytes.startsWith(tag, _CORE) ? "!!" + Bytes.slice(tag, _CORE.len(), tag.len() - _CORE.len()) : tag
+};
+
+// A scalar's value, from its TEXT, whether it was PLAIN, and its TAG.
+let _scalar = fn(text: Bytes, plain: Bool, tag: Bytes): Yaml {
+  if (tag == "") { return plain ? _resolve(text) : Yaml.Str(text); };
+  if (tag == "!" || tag == _CORE + "str") { return Yaml.Str(text); };
+  let kind = _short(tag);
+
+  if (kind != "!!null" && kind != "!!bool" && kind != "!!int" && kind != "!!float") {
+    _fail("unsupported tag " + kind);
+  };
+
+  if (kind == "!!float") {
+    match (_int(text)) { null => {}, v => { return Yaml.Float(v as F64); } };
+  };
+  let value = _resolve(text);
+  if (kind != "!!" + _kind(value)) { _fail("'" + text + "' is not a valid " + kind); };
+  value
+};
+
+// Throws unless TAG, on a value of KIND, is absent or the core tag for it.
+let _collection = fn(tag: Bytes, kind: Bytes) {
+  if (tag != "" && tag != _CORE + kind) { _fail("unsupported tag " + _short(tag) + " on a " + kind); };
+};
+
+/* Builds values from the event stream RAW, remembering anchored values in
+ * ANCHORS so that aliases share them. */
+typedef _Reader = {
+  let raw: Bytes;
+  let at: I32;
+  let anchors: HashMap<Bytes, Yaml>;
+};
+
+prototype _Reader {
+  init(raw: Bytes, at: I32) {
+    this.raw = raw;
+    this.at = at;
+    this.anchors = new HashMap<Bytes, Yaml>();
+  };
+
+  peek(): I32 { this.raw.get(this.at) };
+
+  text(): Bytes {
+    let read = _text(this.raw, this.at);
+    this.at = read.1;
+    read.0
+  };
+
+  // Remembers VALUE as ANCHOR's, when it has one, and gives it back.
+  keep(anchor: Bytes, value: Yaml): Yaml {
+    if (anchor != "") { this.anchors.set(anchor, value); };
+    value
+  };
+
+  // The value whose event is next, at nesting DEPTH.
+  value(depth: I32): Yaml {
+    if (depth >= _MAX_DEPTH) { _fail("nested deeper than " + Std.string(_MAX_DEPTH)); };
+    let kind = this.peek();
+    this.at++;
+
+    if (kind == 97) {
+      let name = this.text();
+      return match (this.anchors.get(name)) {
+        null => {
+          _fail("unknown anchor " + name);
+          Yaml.Null
+        },
+        v => v,
+      };
+    };
+
+    if (kind == 115) {
+      let plain = this.peek() != 0;
+      this.at++;
+      let anchor = this.text();
+      let tag = this.text();
+      return this.keep(anchor, _scalar(this.text(), plain, tag));
+    };
+    let anchor = this.text();
+    let tag = this.text();
+
+    if (kind == 91) {
+      _collection(tag, "seq");
+      let items: Array<Yaml> = [];
+      while (this.peek() != 93) { items.push(this.value(depth + 1)); }
+      this.at++;
+      return this.keep(anchor, Yaml.Seq(items));
+    };
+    if (kind != 123) { _fail("invalid event stream"); };
+    _collection(tag, "map");
+    let entries: Array<Tuple<Yaml, Yaml>> = [];
+    let names = new HashMap<Bytes, Bool>();
+
+    while (this.peek() != 125) {
+      let key = this.value(depth + 1);
+      let duplicate = false;
+
+      match (key) {
+        Str(name) => {
+          duplicate = names.exists(name);
+          names.set(name, true);
+        },
+        _ => { for (entry in entries) { duplicate = duplicate || entry.0 == key; } },
+      };
+      if (duplicate) { _fail("duplicate key " + Std.string(key)); };
+      entries.push((key, this.value(depth + 1)));
+    }
+    this.at++;
+    this.keep(anchor, Yaml.Map(entries))
+  };
+};
+
+/* One YAML document's value, or null for none; more than one document, or
+ * malformed input, throws, with the line and column where it can. */
+export let parse = fn(text: Bytes): Yaml {
+  let raw = _events(text);
+
+  if (raw.get(0) == 69) {
+    _fail("line " + Std.string(_u32(raw, 1)) + ", column " + Std.string(_u32(raw, 5)) + ": "
+      + _text(raw, 9).0);
+  };
+  if (raw.len() == 1) { return Yaml.Null; };
+  let reader = new _Reader(raw, 2);
+  let value = reader.value(0);
+  if (reader.at + 1 != raw.len()) { _fail("expected one document"); };
+  value
+};
+
+// The value of string KEY in MAP, or null when it is absent or MAP is not a map.
+export let get = fn(value: Yaml, key: Bytes): ?Yaml {
+  match (value) {
+    Map(entries) => {
+      for (entry in entries) {
+        match (entry.0) {
+          Str(name) => if (name == key) { return entry.1; },
+          _ => {},
+        };
+      }
+      null
+    },
+    _ => null,
+  }
+};

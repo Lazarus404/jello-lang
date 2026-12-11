@@ -44,6 +44,7 @@ Std.string(evens) + " " + joined + " " + Std.string(list.len()) + " " + o.toStri
 | [`std.core.List`](02-core.md#stdcorelist) | no | the same operations for immutable lists |
 | [`std.core.Object`](02-core.md#stdcoreobject) | no | field counts, merging and values of Objects |
 | [`std.core.RegExp`](02-core.md#stdcoreregexp) | yes | PCRE2 regular expressions: matching, captures, replacing and splitting |
+| [`std.core.Yaml`](02-core.md#stdcoreyaml) | yes | parsing YAML 1.2 by its core schema |
 | [`std.io.File`](03-io.md#stdiofile) | yes | reading and writing files; listing and making directories |
 | [`std.io.Path`](03-io.md#stdiopath) | yes | directory names, and finding files under a directory |
 | [`std.io.Command`](03-io.md#stdiocommand) | yes | running other programs and capturing their output |

@@ -116,6 +116,7 @@ find "$OUT/std" -name .DS_Store -delete
 install -m 644 "$ROOT/LICENSE" "$OUT/licenses/jello.txt"
 install -m 644 "$VM_SRC/third_party/mbedtls-3.5.1/LICENSE" "$OUT/licenses/mbedtls-3.5.1.txt"
 install -m 644 "$VM_SRC/third_party/pcre2-10.30/LICENCE" "$OUT/licenses/pcre2-10.30.txt"
+install -m 644 "$VM_SRC/third_party/libyaml-0.2.5/License" "$OUT/licenses/libyaml-0.2.5.txt"
 if [[ "$os" == windows ]]; then
   install -m 644 "$VM_SRC/third_party/wepoll-1.5.8/LICENSE" "$OUT/licenses/wepoll-1.5.8.txt"
   # The binaries link the MinGW-w64 runtime and winpthreads statically, whose notices the

@@ -11,6 +11,7 @@ implement itself:
 | `std.core.HashMap` | type import | mutable hash maps |
 | `std.core.Object` | no | field counts, merging and values of Objects |
 | `std.core.RegExp` | yes | regular expressions |
+| `std.core.Yaml` | yes | parsing YAML 1.2 by its core schema |
 
 `Array`, `Bytes`, `List` and `Object` are *extension modules*: a call `Array.f(xs, ...)` or
 `xs.f(...)` of a name that is not an [intrinsic](01-builtins.md) loads the type's module and calls
@@ -25,6 +26,41 @@ xs.mapp(fn(x: I32): I32 { x })
 
 A module can also be imported as any other, for instance to call a function by a bare name:
 `import { split, join } from std.core.Bytes;`.
+
+## std.core.Yaml
+
+`import std.core.Yaml as Yaml;` parses one YAML document into a `Yaml` value:
+
+```text
+export enum Yaml { Null; Bool(v: Bool); Int(v: I64); Float(v: F64); Str(v: Bytes);
+  Seq(items: Array<Yaml>); Map(entries: Array<Tuple<Yaml, Yaml>>); }
+```
+
+Plain scalars resolve by YAML 1.2's core schema, in its exact forms only: `null`, `Null`, `NULL`,
+`~` or nothing; `true`/`false` in the same three casings; decimal, `0x` hex and `0o` octal
+integers; decimal and exponent floats, `.inf` and `.nan`. Anything else is a string, as every
+quoted scalar is. The core tags `!!str`, `!!int`, `!!float`, `!!bool`, `!!null`, `!!seq` and
+`!!map` are honoured, and `!` makes a string; other tags throw. Anchors and aliases resolve to
+their value. An empty document is `Null`.
+
+| Function | Description |
+| --- | --- |
+| `parse(text: Bytes): Yaml` | the value of the one document in `text` |
+| `get(value: Yaml, key: Bytes): ?Yaml` | the value of string `key` in map `value`; `null` when absent or not a map |
+
+`parse` throws `Yaml.parse: ...`: for malformed input with its line and column, and for more than
+one document, a duplicate key, an integer outside `I64`, a value its tag does not fit, any other
+tag, or nesting deeper than 1000 levels.
+
+```jello
+// expect: 3478 true
+import std.core.Yaml as Yaml;
+import type { Yaml } from std.core.Yaml;
+let config = Yaml.parse("port: 3478\nenabled: true\n");
+let port = match (Yaml.get(config, "port") as Yaml) { Int(v) => v, _ => 0 };
+let enabled = match (Yaml.get(config, "enabled") as Yaml) { Bool(v) => v, _ => false };
+Std.string(port) + " " + Std.string(enabled)
+```
 
 ## std.core.HashMap
 
