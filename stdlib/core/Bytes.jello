@@ -12,6 +12,8 @@ load {
   unicode_get,
   unicode_from_codepoint,
   unicode_normalize,
+  unicode_freeform,
+  unicode_map_spaces,
   bytes_u8,
   bytes_xor,
   bytes_crc32,
@@ -36,6 +38,11 @@ let _utf8Normalize: (Bytes, I32) -> Bytes = unicode_normalize;
 export let utf8Normalize = fn(text: Bytes, form: NormalForm): Bytes {
   _utf8Normalize(text, match (form) { Nfc => 0, Nfd => 1, Nfkc => 2, Nfkd => 3 })
 };
+/* Whether TEXT, valid UTF-8, is in the PRECIS FreeformClass of RFC 8264 under
+ * Unicode 16, its contextual rules included; invalid UTF-8 traps. */
+export let utf8IsFreeform: (Bytes) -> Bool = unicode_freeform;
+// TEXT with each non-ASCII space (general category Zs) mapped to U+0020.
+export let utf8MapSpaces: (Bytes) -> Bytes = unicode_map_spaces;
 // The one byte V; a value outside 0..255 traps.
 export let u8: (I32) -> Bytes = bytes_u8;
 // The bytewise exclusive-or of equally sized LEFT and RIGHT.

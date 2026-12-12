@@ -1,0 +1,32 @@
+// expect: ok
+// PRECIS FreeformClass: one case per step of the derivation, each contextual rule, and space mapping.
+import { utf8IsFreeform, utf8MapSpaces } from std.core.Bytes;
+
+let cases = [
+  ("ascii", "a", true), ("exception pvalid U+00DF", "\xc3\x9f", true),
+  ("exception disallowed U+0640", "\xd9\x80", false), ("unassigned U+0378", "\xcd\xb8", false),
+  ("noncharacter U+FDD0", "\xef\xb7\x90", false), ("old jamo U+1100", "\xe1\x84\x80", false),
+  ("ignorable before compat U+3164", "\xe3\x85\xa4", false), ("ignorable mark U+FE0F", "\xe2\x9d\xa4\xef\xb8\x8f", false),
+  ("control U+0009", "\x09", false), ("compat U+FB00", "\xef\xac\x80", true), ("other letter digit U+2168", "\xe2\x85\xa8", true),
+  ("space", "a b", true), ("non-ascii space U+00A0", "a\xc2\xa0b", true), ("format U+0600", "\xd8\x80", false),
+  ("line separator U+2028", "\xe2\x80\xa8", false), ("private use U+E000", "\xee\x80\x80", false), ("empty", "", true),
+  ("zwj after virama", "\xe0\xa4\x95\xe0\xa5\x8d\xe2\x80\x8d", true), ("zwj without virama", "\xe0\xa4\x95\xe2\x80\x8d", false),
+  ("zwj first", "\xe2\x80\x8d", false), ("zwnj after virama", "\xe0\xa4\x95\xe0\xa5\x8d\xe2\x80\x8c", true),
+  ("zwnj dual both sides", "\xd8\xa8\xe2\x80\x8c\xd8\xa8", true),
+  ("zwnj over transparent", "\xd8\xa8\xd9\x8e\xe2\x80\x8c\xd9\x8e\xd8\xa8", true),
+  ("zwnj after right-joining", "\xd8\xa7\xe2\x80\x8c\xd8\xa8", false), ("zwnj last", "\xd8\xa8\xe2\x80\x8c", false),
+  ("middle dot between l", "l\xc2\xb7l", true), ("middle dot last", "l\xc2\xb7", false), ("middle dot after a", "a\xc2\xb7l", false),
+  ("keraia before greek", "\xcd\xb5\xce\xb1", true), ("keraia before latin", "\xcd\xb5a", false), ("keraia last", "\xcd\xb5", false),
+  ("geresh after hebrew", "\xd7\x90\xd7\xb3", true), ("gershayim after hebrew", "\xd7\x90\xd7\xb4", true),
+  ("geresh after latin", "a\xd7\xb3", false), ("geresh first", "\xd7\xb3", false),
+  ("katakana middle dot with katakana", "\xe3\x82\xab\xe3\x83\xbb", true), ("katakana middle dot alone", "\xe3\x83\xbb", false),
+  ("katakana middle dot with latin", "a\xe3\x83\xbb", false),
+  ("arabic-indic digits", "\xd9\xa0\xd9\xa1", true), ("extended arabic-indic digits", "\xdb\xb1\xdb\xb2", true),
+  ("mixed arabic-indic digits", "\xd9\xa0\xdb\xb1", false),
+];
+let failed = "";
+for ((name, text, want) in cases) {
+  if (utf8IsFreeform(text) != want) { failed += name + "; "; };
+}
+let spaces = utf8MapSpaces("a\xc2\xa0b\xe3\x80\x80c\xe2\x80\x8bd") == "a b c\xe2\x80\x8bd";
+failed == "" && spaces ? "ok" : failed + (spaces ? "" : "spaces")
