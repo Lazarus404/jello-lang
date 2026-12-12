@@ -23,13 +23,13 @@ let _replyWait: (Dynamic, Dynamic, I32) -> I32 = proc_reply_wait;
 let _replyValue: (Dynamic) -> Dynamic = proc_reply_value;
 let _schedulers: () -> I32 = proc_schedulers;
 
-/* Parks until P has finished, then throws what its work threw, or "the job
- * trapped" when it trapped, unless it finished normally. */
+/* Parks until P has finished, then throws what its work threw, or the text
+ * of its trap, unless it finished normally. */
 let _finish = fn(p: Process<I32>) {
   match (p.join()) {
     Normal => null,
     Crashed(thrown) => {
-      throw thrown == null ? "the job trapped" as Dynamic : thrown;
+      throw thrown;
       null
     },
     _ => {
@@ -51,7 +51,7 @@ export prototype Job<T> {
     this.reply = reply;
   };
   /* Parks until the work has finished; its value, or what it threw, thrown
-   * again. A job that trapped throws "the job trapped". */
+   * again. A job that trapped throws the trap's text, as Exit.Crashed has it. */
   join(): T {
     if (_replyWait(this.reply.handle, this.process.handle, -1) == 0) { _finish(this.process); }
     _replyValue(this.reply.handle) as T

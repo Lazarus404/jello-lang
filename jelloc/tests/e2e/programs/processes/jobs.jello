@@ -1,4 +1,4 @@
-// expect: 42 hi boom the job trapped 332833500 chunk 0 Job.parallelFor: grain must be positive, not 0 5
+// expect: 42 hi boom trap BOUNDS 332833500 chunk 0 Job.parallelFor: grain must be positive, not 0 5
 // schedulers: 4
 // Jobs give their values or throw what their work threw; parallelFor runs
 // every chunk once, across the schedulers, writing a shared Buffer, and once
@@ -13,7 +13,9 @@ let b = Job.start<Bytes>(fn(): Bytes { "hi" });
 let thrower = Job.start<I32>(fn(): I32 { throw "boom"; 1 });
 let thrown = try { thrower.join(); "none" } catch (e) { Std.string(e) };
 let trapper = Job.start<I32>(fn(): I32 { [1][2] });
-let trapped = try { trapper.join(); "none" } catch (e) { Std.string(e) };
+let trapped = try { trapper.join(); "none" } catch (e) {
+  (e as Bytes).indexOf("jobs.jello:15:42: trap BOUNDS\n  called from ") >= 0 ? "trap BOUNDS" : Std.string(e)
+};
 
 let squares = new Buffer(4 * 1000);
 Job.parallelFor(1000, 64, fn(first: I32, end: I32) {

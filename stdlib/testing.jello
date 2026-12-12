@@ -16,10 +16,21 @@ package std;
  *
  * A failure shows each value as a literal, as Std.string prints a tuple or
  * an enum; Bytes quoted, `Shape.Circle(1)`, `(1, "one")`, `[1, 2]`, `null`;
- * it reaches the reporters below. */
+ * it reaches the reporters below.
+ *
+ * Each test runs in a process of its own, on the main thread as the main
+ * process does, for libraries that must be called there; so it has its own
+ * inbox, and the processes and timers it leaves behind end with it. It
+ * starts with a copy of the globals as its file's beforeAll left them, so
+ * what it changes in them reaches neither the tests after it nor afterAll.
+ * A trap fails only the test it happens in, which keeps what it logged and
+ * reports where it trapped and the calls in the test that led there; the
+ * other tests still run. A subtest runs in its test's process. */
 
-import { split, startsWith } from std.core.Bytes;
+import { contains, join, split, startsWith } from std.core.Bytes;
 import { writeText } from std.io.File;
+import std.concurrent.Process as Process;
+import type { Inbox, Process, Reply } from std.concurrent.Process;
 
 /* The running test; its name, whether it has failed, been skipped or been
  * stopped, and what it has logged, in order. */
@@ -36,22 +47,44 @@ let _output = fn(t: Test): Array<Bytes> { match (t) { Test(_, _, output) => outp
  * subtests' names, joined by slashes. */
 export let name = fn(t: Test): Bytes { match (t) { Test(value, _, _) => value } };
 
+/* What a test's process tells its recorder, in the runner, as the test goes,
+ * so that a trap loses none of it: a message logged, a state set, and, from
+ * the runner once the test has finished, a request for the test as told. */
+enum _Note { Logged(message: Bytes); Set(index: I32); Done(reply: Reply<Test>); }
+
+/* In a test's process, the test's name and its recorder; null in the
+ * runner. */
+let _recorded = "";
+let _recorder: ?Process<_Note> = null;
+
+// Tells the recorder NOTE, when T is the test this process runs.
+let _note = fn(t: Test, note: _Note): Null {
+  if ((_recorder != null) && (name(t) == _recorded)) { (_recorder as Process<_Note>).send(note); }
+  null
+};
+
+// Sets T's state INDEX.
+let _set = fn(t: Test, index: I32): Null {
+  _state(t)[index] = true;
+  _note(t, _Note.Set(index))
+};
+
 // Records MESSAGE in T's output, shown when T fails or under -v.
 export let log = fn(t: Test, message: Bytes): Null {
   _output(t).push(message);
-  null
+  _note(t, _Note.Logged(message))
 };
 
 // Reports that T failed, saying MESSAGE; the test goes on.
 export let fail = fn(t: Test, message: Bytes): Null {
-  _state(t)[_FAILED] = true;
+  _set(t, _FAILED);
   log(t, message)
 };
 
 /* Stops T; the runner catches what this throws, and a test that catches it
  * itself is still stopped. */
 let _stop = fn(t: Test): Null {
-  _state(t)[_STOPPED] = true;
+  _set(t, _STOPPED);
   throw "test stopped: " + name(t);
   null
 };
@@ -70,7 +103,7 @@ export let fatal = fn(t: Test, message: Bytes): Null {
 
 // Skips the rest of T, saying why in MESSAGE; a skipped test passes.
 export let skip = fn(t: Test, message: Bytes): Null {
-  _state(t)[_SKIPPED] = true;
+  _set(t, _SKIPPED);
   log(t, message);
   _stop(t)
 };
@@ -174,13 +207,22 @@ let _print = fn(text: Bytes) {
   null
 };
 
-/* Runs BODY as the test FULL, declared at WHERE (empty for a subtest);
- * whether it passed. A throw that escapes the test fails it; a trap ends the
- * program, after === RUN has named the test. */
-let _run = fn(full: Bytes, where: Bytes, body: (Test) -> Null): Bool {
+// A new test named FULL, once === RUN has named it.
+let _start = fn(full: Bytes): Test {
   _print("=== RUN   " + full + "\n");
-  let t = Test.Test(full, [false, false, false], Array.new<Bytes>(0));
+  Test.Test(full, [false, false, false], Array.new<Bytes>(0))
+};
+
+// Runs BODY as T; a throw that escapes it fails it.
+let _body = fn(t: Test, body: (Test) -> Null): Test {
   try { body(t); } catch (e) { if (!_state(t)[_STOPPED]) { fail(t, "threw " + Std.string(e)); } }
+  t
+};
+
+/* Reports how T, declared at WHERE (empty for a subtest), went; whether it
+ * passed. */
+let _report = fn(t: Test, where: Bytes): Bool {
+  let full = name(t);
   let failed = _state(t)[_FAILED];
 
   if (failed || _verbose) {
@@ -204,13 +246,71 @@ let _run = fn(full: Bytes, where: Bytes, body: (Test) -> Null): Bool {
   !failed
 };
 
+/* Whether LINE, from a trap's text, names a call in this file or in the
+ * process start that runs a test. */
+let _isOurs = fn(line: Bytes): Bool {
+  startsWith(line, "  called from ")
+    && (contains(line, "/testing.jello:") || contains(line, "\\testing.jello:")
+      || contains(line, "/concurrent/Process.jello:")
+      || contains(line, "\\concurrent\\Process.jello:"))
+};
+
+/* The text of a test's trap, TRAP, as Exit.Crashed gives it, less the
+ * outermost calls, which are this harness's own. */
+let _trapText = fn(trap: Bytes): Bytes {
+  let lines = split(trap, "\n");
+
+  while (lines.len() > 1 && _isOurs(lines[lines.len() - 1])) { lines.pop(); }
+  join(lines, "\n")
+};
+
+/* A test's recorder: keeps T as the test's process tells it, until the
+ * runner asks for it. */
+let _record = fn(t: Test, inbox: Inbox<_Note>) {
+  let asked = false;
+
+  while (!asked) {
+    match (inbox.receive()) {
+      Logged(message) => { _output(t).push(message); },
+      Set(index) => { _state(t)[index] = true; },
+      Done(reply) => {
+        reply.send(t);
+        asked = true;
+      },
+    };
+  }
+};
+
+/* Runs BODY as the test FULL, declared at WHERE, in a process of its own on
+ * the main thread; whether it passed. A trap fails it, with the trap's text
+ * after what the test logged before it. */
+let _run = fn(full: Bytes, where: Bytes, body: (Test) -> Null): Bool {
+  let t = _start(full);
+  let recorder = Process.spawn<_Note>(fn(inbox: Inbox<_Note>) { _record(t, inbox); });
+  let tester = Process.spawnOnMain<I32>(fn(_: Inbox<I32>) {
+    _recorded = full;
+    _recorder = recorder;
+    _body(t, body);
+  });
+  let how = tester.join();
+  let ran = Process.call<_Note, Test>(recorder, fn(reply: Reply<Test>): _Note { _Note.Done(reply) });
+
+  // A throw that escapes the test is caught in its process, so it ends otherwise only by a trap.
+  match (how) {
+    Normal => null,
+    Crashed(trap) => fail(ran, trap == null ? "trapped" : _trapText(trap as Bytes)),
+    _ => fail(ran, "ended without finishing"),
+  };
+  _report(ran, where)
+};
+
 /* Runs BODY as T's subtest SUBTEST, named T's name, a slash and SUBTEST;
  * whether it passed. A failed subtest fails T. */
 export let run = fn(t: Test, subtest: Bytes, body: (Test) -> Null): Bool {
   let full = name(t) + "/" + subtest;
   if (!_selected(full)) { return true; }
-  let passed = _run(full, "", body);
-  if (!passed) { _state(t)[_FAILED] = true; }
+  let passed = _report(_body(_start(full), body), "");
+  if (!passed) { _set(t, _FAILED); }
   _stillStopped(t);
   passed
 };

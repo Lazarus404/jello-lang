@@ -379,12 +379,11 @@ static void check_stop_parked(jello_vm* vm) {
 static void check_deadlock(jello_vm* vm) {
   jello_value got;
   assert(proc_receive(vm, &got) == JELLO_TRAP_DEADLOCK);
-  jello_process* idle = spawn(vm, 2, 0, NULL);
-  assert(proc_join(vm, idle) == JELLO_TRAP_DEADLOCK);
-  assert(idle->parked == PROC_PARK_RECEIVE && !idle->joiners && !proc_self(vm)->joining);
   assert(proc_join(vm, proc_self(vm)) == JELLO_TRAP_DEADLOCK);
-  proc_stop(idle, PROC_STOPPED);
-  assert(proc_join(vm, idle) == JELLO_TRAP_NONE && proc_exit_of(idle) == PROC_STOPPED);
+  /* Joining a process nothing can wake blames it: it traps where it waits, and the join ends. */
+  jello_process* idle = spawn(vm, 2, 0, NULL);
+  assert(proc_join(vm, idle) == JELLO_TRAP_NONE && !idle->joiners && !proc_self(vm)->joining);
+  assert(proc_exit_of(idle) == PROC_CRASHED && idle->trap == JELLO_TRAP_DEADLOCK);
   proc_release(idle);
 }
 
@@ -395,9 +394,8 @@ static void check_deadlock_schedulers(jello_vm* vm) {
   assert(proc_self(vm)->sched->started > 1);
   jello_value got;
   assert(proc_receive(vm, &got) == JELLO_TRAP_DEADLOCK);
-  assert(proc_join(vm, idle) == JELLO_TRAP_DEADLOCK);
-  proc_stop(idle, PROC_STOPPED);
-  assert(proc_join(vm, idle) == JELLO_TRAP_NONE && proc_exit_of(idle) == PROC_STOPPED);
+  assert(proc_join(vm, idle) == JELLO_TRAP_NONE);
+  assert(proc_exit_of(idle) == PROC_CRASHED && idle->trap == JELLO_TRAP_DEADLOCK);
   proc_release(idle);
   proc_end_all(vm);
   jello_setenv("JELLO_SCHEDULERS", "1");

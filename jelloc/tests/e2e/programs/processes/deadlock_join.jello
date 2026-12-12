@@ -1,0 +1,19 @@
+// expect: Exit.Stopped Exit.Normal Crashed DEADLOCK
+// A process waiting for what no process could ever do traps DEADLOCK where it waits, when the
+// main process waits on it through a chain of joins; the processes waiting on it, the main
+// process among them, go on.
+import std.concurrent.Process as Process;
+import type { Inbox, Exit } from std.concurrent.Process;
+
+// How a process ended, naming a trap only when it was a DEADLOCK in this file's receive.
+let how = fn(exit: Exit): Bytes {
+  match (exit) {
+    Crashed(text) => (text as Bytes).indexOf(": trap DEADLOCK (native proc_receive failed)\n  called from ") > 0 && (text as Bytes).indexOf("deadlock_join.jello:17:56\n") > 0 ? "Crashed DEADLOCK" : Std.string(text),
+    _ => Std.string(exit),
+  }
+};
+let stopped = Process.spawn<I32>(fn(inbox: Inbox<I32>) { inbox.receive(); });
+stopped.stop();
+let stuck = Process.spawn<I32>(fn(inbox: Inbox<I32>) { inbox.receive(); });
+let waiter = Process.spawn<I32>(fn(_: Inbox<I32>) { stuck.join(); });
+how(stopped.join()) + " " + how(waiter.join()) + " " + how(stuck.join())

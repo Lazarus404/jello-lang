@@ -65,6 +65,13 @@ names one.
 tests; if it throws, the file is reported as failed and its tests do not run. `afterAll` runs
 after them, whether or not they passed. Neither runs when no test of the file is selected.
 
+Each test runs in a process of its own. It has its own inbox, so a message an earlier test left
+never reaches it, and the processes and timers it leaves behind end with it. It starts with a
+copy of the globals as `beforeAll` left them, so a change it makes to a global reaches neither
+the tests after it nor `afterAll`. A socket or native handle held in a global belongs to the
+main process, which runs the hooks, so a test cannot use one; a test makes its own. A subtest
+runs in its test's process.
+
 A test file with no tests compiles and runs nothing. Tests may also be made by a macro; the
 compiler looks for them after expansion.
 
@@ -117,8 +124,12 @@ A test that throws, and does not catch it, fails with `threw` and the thrown val
 still runs. `fatal` and `skip` stop the test by throwing; a test that catches that throw is
 stopped all the same.
 
-A trap is not caught: it ends the whole test binary, after `=== RUN` has named the test that
-trapped.
+A trap fails only the test it happens in, and the next test still runs. The test keeps what it
+logged before the trap, then logs where it trapped, which trap, and a `called from` line for each
+call in the test that led there, as a trapped process's `Exit.Crashed` text has them, less the
+calls in `std.testing` itself; a call the compiler inlined has no line of its own. A test that
+waits for what no process could ever do, such as a message nothing will send, traps `DEADLOCK`
+where it waits, and fails the same way.
 
 ## Subtests
 
@@ -220,5 +231,5 @@ FAIL
 ```
 
 The last line is `ok` when every test and hook passed, and the binary exits 0; otherwise it is
-`FAIL` and the binary exits 1. A bad command line exits 2, and a trap exits 1 as any program's
-does.
+`FAIL` and the binary exits 1. A bad command line exits 2, and a trap in a hook exits 1 as any
+program's does.

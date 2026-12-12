@@ -139,7 +139,7 @@ export enum Exit { Normal; Stopped; Crashed(value: Dynamic); ParentExited; }
 | --- | --- |
 | `Normal` | its body returned |
 | `Stopped` | it was stopped |
-| `Crashed(value)` | a throw escaped its body; `value` is a copy of what was thrown, `null` for a trap |
+| `Crashed(value)` | a throw escaped its body, and `value` is a copy of what was thrown; or it trapped, and `value` is Bytes saying where, which trap and through which calls |
 | `ParentExited` | the process that owned it finished |
 
 To name a variant outside a `match`, as in `exit == Exit.Normal`, import the enum's values too:
@@ -361,7 +361,10 @@ null
 
 ### Deadlock
 
-A process that waits for a message no other process can send traps with `DEADLOCK`:
+A process that waits for a message no other process can send traps with `DEADLOCK`. The VM sees
+it once no process can run and no timer is pending. The main process then traps where it waits,
+unless it is joining another process or waiting for its reply: then the last process in that chain
+of joins traps instead, and the main process sees it crash and goes on.
 
 ```text
 import type { Inbox } from std.concurrent.Process;
@@ -391,14 +394,14 @@ import type { Job } from std.concurrent.Job;
 | `parallelFor(count: I32, grain: I32, body: (I32, I32) -> Void)` | calls `body(start, end)` for the chunks of `[0, count)`, each at most `grain` long, and returns once all have finished |
 
 `await job` is `job.join()` (see [Await](../04-expressions/01-operators.md#await)). A job that
-trapped throws `the job trapped` from `join`. `parallelFor` runs at most one process
+trapped throws the text of its trap from `join`, as `Exit.Crashed` has it. `parallelFor` runs at most one process
 per scheduler; chunks run in no set order, each once. A body that throws stops its process taking
 more chunks, and once every process has finished, the first failure, in the order the processes
 started, is thrown again. Nothing runs when `count` is not positive, and a `grain` that is not
 positive throws.
 
 ```jello
-// expect: 42 boom the job trapped 332833500
+// expect: 42 boom trap BOUNDS 332833500
 import std.concurrent.Job as Job;
 import type { Job } from std.concurrent.Job;
 import type { Buffer } from std.concurrent.Buffer;
@@ -407,7 +410,8 @@ let answer = Job.start<I32>(fn(): I32 { 6 * 7 });
 let thrower = Job.start<I32>(fn(): I32 { throw "boom"; 1 });
 let thrown = try { thrower.join(); "" } catch (e) { e as Bytes };
 let trapper = Job.start<I32>(fn(): I32 { [1][2] });
-let trapped = try { trapper.join(); "" } catch (e) { e as Bytes };
+// The text starts with where the work trapped, as in `Main.jello:9:43: trap BOUNDS`.
+let trapped = try { trapper.join(); "" } catch (e) { (e as Bytes).indexOf(": trap BOUNDS") > 0 ? "trap BOUNDS" : "" };
 
 let squares = new Buffer(4 * 1000);
 Job.parallelFor(1000, 64, fn(first: I32, end: I32) {

@@ -27,7 +27,7 @@ When the trap happens inside a function, the lines after it name the calls that 
 innermost first, so a trap inside the standard library still points at your code:
 
 ```text
-std/concurrent/Process.jello:105:18: jello: trap DEADLOCK in function 5 at pc 0
+std/concurrent/Process.jello:107:18: jello: trap DEADLOCK in function 5 at pc 0
   called from main.jello:4:41
   called from main.jello:6:1
 ```
@@ -184,9 +184,12 @@ A failed `System.assert` or `System.assertEq` throws a `Bytes` message naming it
 
 ### DEADLOCK
 
-The program waited for something that can never happen: a receive or a join in the main process
-when no other process can run and no timer is pending. The VM traps rather than hanging. For
-example, a program that receives from an inbox no process can ever send to:
+The program waited for something that can never happen: no process can run and no timer is
+pending. The VM traps rather than hanging. When the main process is waiting on another process,
+joining it or waiting for its reply, the trap is that process's: the last process in the chain of
+joins the wait leads to traps where it waits, and those waiting on it, the main process among
+them, see it crash and go on. Otherwise the main process traps where it waits. For example, a
+program that receives from an inbox no process can ever send to:
 
 ```text
 import type { Inbox } from std.concurrent.Process;
@@ -231,11 +234,12 @@ limit, so programs it runs never hit these traps.
 
 A trap ends only the process it happens in. In a process started with `Process.spawn`, the trap
 does not end the program: the process finishes, and `join` on it, or a monitor, reports
-`Exit.Crashed(null)`. A process that throws a value no one catches also crashes, with
-`Exit.Crashed(value)`.
+`Exit.Crashed(text)`, whose Bytes say where it trapped, which trap, and then a `called from` line
+for each call that led there, innermost first.
+A process that throws a value no one catches also crashes, with `Exit.Crashed(value)`.
 
 ```jello
-// expect: worker trapped
+// expect: worker trapped BOUNDS
 import std.concurrent.Process as Process;
 import type { Inbox } from std.concurrent.Process;
 let worker = Process.spawn<I32>(fn(_: Inbox<I32>) {
@@ -245,14 +249,15 @@ let worker = Process.spawn<I32>(fn(_: Inbox<I32>) {
 let how = match (worker.join()) {
   Normal => "finished",
   Stopped => "stopped",
-  Crashed(value) => value == null ? "trapped" : "threw",
+  // The text starts with where it trapped, as in `Main.jello:5:3: trap BOUNDS`.
+  Crashed(value) => (value as Bytes).indexOf(": trap BOUNDS") > 0 ? "trapped BOUNDS" : "threw",
   ParentExited => "orphaned",
 };
 "worker " + how
 ```
 
-A trap in the main process ends the whole program. In a test run with `std.testing`, a trap ends
-the run, after the test that trapped has been named.
+A trap in the main process ends the whole program. In a test run with `std.testing`, each test
+runs in a process of its own, so a trap fails only that test, which reports the trap's text.
 
 ## Exit statuses
 
