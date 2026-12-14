@@ -133,8 +133,10 @@ let f = fn(n: I32): I32 { match (n) { is I32 => 1, _ => 0 } };
 f(1)
 ```
 
-The other patterns match a nullable value too, and never match `null`: on a `?Color`, the arms
-`null`, `Red` and `Green` together are exhaustive.
+The other patterns match a nullable value too. `_` and a name match `null` as well, and a pin or a
+constant does when it equals `null`, as `==` compares; the rest match only a present value. So on a
+`?Color` the arms `null`, `Red` and `Green` together are exhaustive, as are `Red` and `_`, but `Red`
+and `Green` alone miss `null`.
 
 ### Tuples
 

@@ -1,9 +1,9 @@
 # Networking
 
 The `std.net` package has TCP and UDP sockets, TLS, and an HTTP/1.1 server and client, all built on
-[processes](04-concurrent.md). A call that has to wait, such as an accept or a read, parks only
-the process that makes it. Each module exports functions and types, so a program imports it both
-ways:
+[processes](04-concurrent.md), and IP addresses as text and as bytes. A call that has to wait,
+such as an accept or a read, parks only the process that makes it. Each module exports functions
+and types, so a program imports it both ways:
 
 ```text
 import std.net.Tcp as Tcp;
@@ -37,7 +37,7 @@ import type { Listener, Stream } from std.net.Tcp;
 | `accept(): Stream` | the next connection, waiting as long as it takes |
 | `acceptWithin(ms: I32): ?Stream` | the same, or `null` once `ms` pass with none |
 | `port(): I32` | the port it listens on, the one chosen when it was asked for 0 |
-| `localHost(): Bytes` | the numeric address it listens on |
+| `localHost(): Bytes`, `localIp(): Bytes` | the address it listens on, as text and as the bytes [`std.net.Ip`](#stdnetip) gives |
 | `close(): Bool` | stops listening; whether it was open |
 
 | `Stream` method | Description |
@@ -48,9 +48,9 @@ import type { Listener, Stream } from std.net.Tcp;
 | `readOrWithin<M>(inbox: Inbox<M>, max: I32, ms: I32): ?Event<M>` | the same, or `null` once `ms` pass with neither |
 | `write(data: Bytes)` | writes all of `data`, waiting while the other end is slow to take it |
 | `close(): Bool` | closes it; whether it was open |
-| `peerHost(): Bytes`, `peerPort(): I32` | the numeric address and port of the other end |
+| `peerHost(): Bytes`, `peerIp(): Bytes`, `peerPort(): I32` | the address of the other end, as text and as bytes, and its port |
 | `localPort(): I32` | the port of its own end |
-| `localHost(): Bytes` | the numeric address of its own end |
+| `localHost(): Bytes`, `localIp(): Bytes` | the address of its own end, as text and as bytes |
 
 A read gives what has arrived, which may be less than the other end wrote at once, so a reader
 loops until it has what it needs.
@@ -148,7 +148,7 @@ run()
 | --- | --- |
 | `bind(host: Bytes, port: I32, shared = false): Socket` | a socket bound to `host`, `""` for every address, and `port`, 0 for any free one |
 | `connect(host: Bytes, port: I32, localHost = "", localPort = 0, shared = false): Socket` | a UDP socket bound locally, then connected to one peer |
-| `hostOf(address: Address): Bytes` | the numeric host of `address` |
+| `hostOf(address: Address): Bytes`, `ipOf(address: Address): Bytes` | the host of `address`, as text and as the bytes [`std.net.Ip`](#stdnetip) gives |
 | `portOf(address: Address): I32` | the port of `address` |
 
 | `Socket` method | Description |
@@ -161,8 +161,9 @@ run()
 | `receiveOr<M>(inbox: Inbox<M>, max: I32): Event<M>` | as `receive`, or the next message, whichever comes first |
 | `receiveOrWithin<M>(inbox: Inbox<M>, max: I32, ms: I32): ?Event<M>` | the same, or `null` once `ms` pass with neither |
 | `port(): I32` | the port it is bound to, the one chosen when it was asked for 0 |
-| `localHost(): Bytes` | the numeric address it is bound to |
+| `localHost(): Bytes`, `localIp(): Bytes` | the address it is bound to, as text and as bytes |
 | `peerHost(): Bytes` | the numeric host of its connected peer, or of the last datagram's sender; `""` before either |
+| `peerIp(): Bytes` | the same host as bytes; empty before either |
 | `peerPort(): I32` | the port of that peer; -1 before there is one |
 | `close(): Bool` | closes it; whether it was open |
 | `dontFragment(on: Bool): Bool` | sets or clears the don't-fragment bit on datagrams sent; `false` where the platform cannot |
@@ -173,7 +174,7 @@ run()
 
 A `Datagram` has `data: Bytes` and `address: Address`, the socket address of its sender.
 `Address` is a record, `{ raw: Bytes }`, holding that address as the system gives it; `==`
-compares it structurally, so it may be a `HashMap` key, as for sessions per peer. `hostOf` and
+compares it structurally, so it may be a `HashMap` key, as for sessions per peer. `hostOf`, `ipOf` and
 `portOf` decode it only when asked. `receiveOr` waits as `readOr` does, giving an
 `Event<M> { Datagram(value: Datagram); Unreachable(value: Unreachable); Message(value: M); }`.
 
@@ -420,4 +421,34 @@ let run = fn(): Bytes {
   out.join("|")
 };
 run()
+```
+
+## std.net.Ip
+
+An IP address travels in a packet as bytes: four for IPv4 and sixteen for IPv6, in network order.
+`std.net.Ip` turns text into those bytes and back; sockets give their addresses as these bytes
+through `localIp`, `peerIp` and `Udp.ipOf`. Parsing takes numeric addresses only, never
+host names. It gives `null` for anything else, including an IPv4 part with a leading zero, which
+some parsers read as octal. An IPv6 zone such as `%en0` is dropped, and a trailing dotted IPv4
+address fills the last two groups. Formatting gives IPv6 text as RFC 5952 sets out: lowercase
+groups without leading zeros, the first of the longest runs of two or more zero groups as `::`,
+and an IPv4-mapped address as `::ffff:` and its dotted form. Bytes of the wrong length throw.
+
+| Function | Description |
+| --- | --- |
+| `parseV4(text: Bytes): ?Bytes` | the four bytes of a dotted IPv4 address, or `null` |
+| `parseV6(text: Bytes): ?Bytes` | the sixteen bytes of an IPv6 address, or `null` |
+| `parse(text: Bytes): ?Bytes` | the bytes of an address of either family, or `null` |
+| `formatV4(ip: Bytes): Bytes` | the dotted text of four bytes |
+| `formatV6(ip: Bytes): Bytes` | the RFC 5952 text of sixteen bytes |
+| `format(ip: Bytes): Bytes` | the text of four bytes or sixteen |
+
+```jello
+// expect: c0000201 2001:db8::1 ::ffff:192.0.2.1 true
+import std.net.Ip as Ip;
+
+let v4 = Ip.parse("192.0.2.1") ?? "";
+let v6 = Ip.parse("2001:0DB8:0:0:0:0:0:1") ?? "";
+let mapped = Ip.formatV6(Bytes.fromHex("00000000000000000000ffff") + v4);
+`${Bytes.toHex(v4)} ${Ip.format(v6)} ${mapped} ${Ip.parse("01.2.3.4") == null}`
 ```

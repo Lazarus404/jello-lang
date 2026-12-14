@@ -133,7 +133,8 @@ first.
 ### Matching nullable values
 
 In a `match`, the pattern `null` matches a null value, and `is T as name` matches a present one,
-binding it as a `T`. See [Patterns](../03-statements/03-patterns.md).
+binding it as a `T`. `_` and a name match either, and a `match` on a nullable value must cover
+`null`. See [Patterns](../03-statements/03-patterns.md).
 
 ```jello
 // expect: absent, 30

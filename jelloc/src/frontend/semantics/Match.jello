@@ -43,7 +43,7 @@ import {
 import { namedKey, readTyped } from frontend.semantics.Objects;
 import {
   branchMismatch, bufferHint, checkArm, joinBranches, checkKnown, checkOperand, checkPatternName,
-  checkPresent, checkType, coerceTail, enterSyntax, floatLiteral, integerLiteral, joinTypes,
+  checkType, coerceTail, enterSyntax, floatLiteral, integerLiteral, joinTypes,
   newBinding, regexpGlobal, sizedType, checkAnnotated, coerceAt, currentSpan, declareGlobal,
   declareLocal, declareNames, endNames, linkedMember, objectValue, present, prototypeField,
   mayBeNull, presentAt, requireBool, subPattern, syntaxChild, syntaxPattern, testsPattern, unlift,
@@ -53,7 +53,7 @@ import {
  * of a tuple-literal subject, whose tuple type is `tuple` (else -1). Checking the arms appends
  * further roots; one per regexp pattern that binds its match, and one per name that alternatives
  * share. `tag` binds the enum tag of a single root when the subject is an enum of several
- * variants and the match has several arms, or is -1. */
+ * variants, or a Null<T> of one with -1 for null, and the match has several arms; or is -1. */
 typedef Subject = {
   let roots: Array<I32>;
   let types: Array<I32>;
@@ -122,6 +122,11 @@ let _step = fn(path: Array<I32>, tag: I32, index: I32): Array<I32> {
   out.push(tag);
   out.push(index);
   out
+};
+
+// Checks whether `path` is the root or the root unwrapped, whose tag `subject` has bound.
+let _tagged = fn(subject: Subject, path: Array<I32>): Bool {
+  (subject.tag >= 0) && ((path.len() == 1) || ((path.len() == 3) && (path[1] == _UNWRAP)))
 };
 
 // Returns the T of `ty` when it is a Null<T>, which `null` and `is T` patterns match, or -1.
@@ -526,7 +531,12 @@ let _test = fn(
       },
       _ => null,
     };
-    tests.push(opNode(Op.IsPresent, TYPE_BOOL, [_read(subject, path)]));
+    // A variant's test of a bound tag, -1 for null, tests presence too.
+    let variant = match (pattern) { Enum(name, _) => isEnum(inner) && (variantTag(inner, name) >= 0), _ => false };
+
+    if (!(variant && _tagged(subject, path))) {
+      tests.push(opNode(Op.IsPresent, TYPE_BOOL, [_read(subject, path)]));
+    }
     enterSyntax(outer);
     return _test(subject, _present(pattern), syntax, _step(path, _UNWRAP, 0), inner, tests, bound);
   }
@@ -563,7 +573,7 @@ let _test = fn(
         }
 
         if (variantCount(ty) > 1) {
-          let read = if ((path.len() == 1) && (subject.tag >= 0)) {
+          let read = if (_tagged(subject, path)) {
             local(subject.tag, TYPE_I32)
           } else {
             opNode(Op.EnumTag, TYPE_I32, [_read(subject, path)])
@@ -647,7 +657,13 @@ let _test = fn(
     },
     Null => {
       if (_nullInner(ty) < 0) { _mismatch("a null", ty); }
-      tests.push(opNode(Op.IsNull, TYPE_BOOL, [_read(subject, path)]));
+
+      let test = if (_tagged(subject, path)) {
+        opNode(Op.Eq, TYPE_BOOL, [local(subject.tag, TYPE_I32), i32Of(-1)])
+      } else {
+        opNode(Op.IsNull, TYPE_BOOL, [_read(subject, path)])
+      };
+      tests.push(test);
       null
     },
     // A Null<T>'s `is T` is a presence test, made above.
@@ -1288,7 +1304,7 @@ let _fold = fn(op: Op, tests: Array<I32>, value: Bool): I32 {
 };
 
 /** Returns the subject of a match of `value` with `arms` arms, bound once, and its tag too when
- * several arms test an enum's variants.
+ * several arms test the variants of an enum or a Null<T> of one, -1 for null.
  * @param children  the match block's statements, to which the bindings are appended */
 let _valueSubject = fn(value: I32, arms: I32, children: Array<I32>): Subject {
   let ty = typeOf(value);
@@ -1296,18 +1312,28 @@ let _valueSubject = fn(value: I32, arms: I32, children: Array<I32>): Subject {
   children.push(declareBinding(Op.Const, binding, "match", value));
   let tag = -1;
 
-  if (isEnum(ty) && (variantCount(ty) > 1) && (arms > 1)) {
+  let inner = _nullInner(ty);
+  let tagged = inner >= 0 ? inner : ty;
+
+  if (isEnum(tagged) && (variantCount(tagged) > 1) && (arms > 1)) {
     tag = newBinding();
-    let read = opNode(Op.EnumTag, TYPE_I32, [local(binding, ty)]);
+
+    let read = if (inner < 0) {
+      opNode(Op.EnumTag, TYPE_I32, [local(binding, ty)])
+    } else {
+      let present = opNode(Op.IsPresent, TYPE_BOOL, [local(binding, ty)]);
+      let unwrapped = opNode(Op.Unwrap, inner, [local(binding, ty)]);
+      opNode(Op.If, TYPE_I32, [present, opNode(Op.EnumTag, TYPE_I32, [unwrapped]), i32Of(-1)])
+    };
     children.push(declareBinding(Op.Const, tag, "match.tag", read));
   }
   { roots: [binding], types: [ty], tuple: -1, tag }
 };
 
-/** Binds the subject once, as a Null<T> converted to its T unless some alternative is `null` or
- * `is T`, or binds each item of a tuple literal that every alternative matches with a tuple
- * pattern of its length or `_`. Also binds the enum tag when the subject is an enum of several
- * variants and there are several arms.
+/** Binds the subject once, a Null<T> staying one, or binds each item of a tuple literal that every
+ * alternative matches with a tuple pattern of its length or `_`. Also binds the enum tag, -1 for
+ * null, when the subject is an enum of several variants or a Null<T> of one and there are several
+ * arms.
  * @param subject  the subject, syntax child 0
  * @param arms  the arms
  * @param children  the match block's statements, to which the declarations are appended
@@ -1315,7 +1341,6 @@ let _valueSubject = fn(value: I32, arms: I32, children: Array<I32>): Subject {
 let _subject = fn(subject: AstExpr, arms: Array<MatchArm>, children: Array<I32>): Subject {
   let items = match (subject) { Tuple(items) => items, _ => Array.new<AstExpr>(0) };
   let fits = items.len() > 0;
-  let aware = false;
 
   for (arm in arms) {
     let alternatives = match (arm) {
@@ -1329,7 +1354,6 @@ let _subject = fn(subject: AstExpr, arms: Array<MatchArm>, children: Array<I32>)
         Wildcard => true,
         _ => false,
       };
-      aware = aware || match (pattern) { Null, IsType(_, _) => true, _ => false };
     }
   }
   let roots = Array.new<I32>(0);
@@ -1348,7 +1372,7 @@ let _subject = fn(subject: AstExpr, arms: Array<MatchArm>, children: Array<I32>)
     enterSyntax(outer);
     return { roots, types, tuple: tupleType(types), tag: -1 };
   }
-  _valueSubject(aware ? checkKnown(subject, 0) : checkPresent(subject, 0), arms.len(), children)
+  _valueSubject(checkKnown(subject, 0), arms.len(), children)
 };
 
 /** Returns the bindings of the roots of `subject` from `first` on, the ones checking the arms

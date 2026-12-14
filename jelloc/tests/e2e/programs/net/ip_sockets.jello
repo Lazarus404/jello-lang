@@ -1,0 +1,24 @@
+// expect: 127.0.0.1|::1|0 127.0.0.1|127.0.0.1 0.0.0.0 ::1|::1|::1|::1 0|0 0
+// Sockets give the bytes of their own address and their peer's, as std.net.Ip formats them;
+// a received datagram's address does too, and a closed socket gives none.
+import std.net.Ip as Ip;
+import std.net.Tcp as Tcp;
+import std.net.Udp as Udp;
+let out = Array.new<Bytes>(0);
+let a = Udp.bind("127.0.0.1", 0);
+let b = Udp.bind("::1", 0);
+out.push(Ip.format(a.localIp()) + "|" + Ip.format(b.localIp()) + "|" + Std.string(a.peerIp().len()));
+a.sendToHost("x", "127.0.0.1", a.port());
+let d = a.receive(10);
+out.push(Ip.format(Udp.ipOf(d.address)) + "|" + Ip.format(a.peerIp()));
+let w = Udp.bind("0.0.0.0", 0);
+out.push(Ip.format(w.localIp()));
+let l = Tcp.listen("::1", 0);
+let c = Tcp.connect("::1", l.port());
+let s = l.accept();
+out.push(Ip.format(l.localIp()) + "|" + Ip.format(c.peerIp()) + "|" + Ip.format(s.peerIp()) + "|" + Ip.format(s.localIp()));
+c.close();
+out.push(Std.string(c.peerIp().len()) + "|" + Std.string(c.localIp().len()));
+a.close();
+out.push(Std.string(a.localIp().len()));
+out.join(" ")

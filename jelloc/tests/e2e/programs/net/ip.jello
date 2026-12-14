@@ -1,0 +1,26 @@
+// expect: c0000201,00000000,0a0064ff,-,-,-,-,-,-,-,-,-,-,-,20010db8000000000000000000000001,00000000000000000000000000000000,00010000000000000000000000000000,00010002000300040005000600070008,abcd00000000000000000000000000ef,fe800000000000000000000000000001,00000000000000000000ffffc0000201,000000000000000000000000c0000201,000100020003000400050006c0000201,-,-,-,-,-,-,-,-,-,-,-,-,-,-,192.0.2.1,2001:db8::1,::,::1,1::,2001:db8::1:0:0:1,2001:0:0:1::1,2001:db8:0:1:1:1:1:1,::ffff:192.0.2.1,fe80::1,1:2:3:4:5:6:7:8,-,127.0.0.1|::1,Ip.format: not 4 or 16 bytes,Ip.format: not 4 or 16 bytes,Ip.format: not 4 or 16 bytes,Ip.formatV4: not 4 bytes,Ip.formatV6: not 16 bytes
+// std.net.Ip parses each family to its bytes, rejecting what is not a numeric address, and
+// formats them back as RFC 5952 gives IPv6 text.
+import std.net.Ip as Ip;
+let out = Array.new<Bytes>(0);
+let hex = fn(ip: ?Bytes): Bytes { ip == null ? "-" : Bytes.toHex(ip as Bytes) };
+for (text in ["192.0.2.1", "0.0.0.0", "10.0.100.255"]) { out.push(hex(Ip.parseV4(text))); }
+for (bad in ["192.0.2", "192.0.2.256", "192.0.2.-1", "192.0.2.+1", "192.0.2.", "1.2.3.4.5", "a.b.c.d", "1234.0.0.1", "::1", "010.0.0.1", "1.2.3.00"]) {
+  out.push(hex(Ip.parseV4(bad)));
+}
+for (text in ["2001:db8::1", "::", "1::", "1:2:3:4:5:6:7:8", "ABCD::ef", "fe80::1%en0", "::ffff:192.0.2.1", "::192.0.2.1", "1:2:3:4:5:6:192.0.2.1"]) {
+  out.push(hex(Ip.parseV6(text)));
+}
+for (bad in ["1::2::3", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "1:2:3:4::5:6:7:8", "12345::", "g::", ":1::", "1:", "::1.2.3",
+  "1:2:3:4:5:6:7:192.0.2.1", "::-1", "::+1", "192.0.2.1", ""]) {
+  out.push(hex(Ip.parseV6(bad)));
+}
+for (text in ["192.0.2.1", "2001:0DB8:0000:0000:0000:0000:0000:0001", "::", "::1", "1::", "2001:db8:0:0:1:0:0:1",
+  "2001:0:0:1:0:0:0:1", "2001:db8:0:1:1:1:1:1", "::ffff:c000:201", "fe80::1%en0", "1:2:3:4:5:6:7:8", "1.2.3"]) {
+  out.push(match (Ip.parse(text)) { null => "-", ip => Ip.format(ip) });
+}
+out.push(Ip.formatV4(Bytes.fromHex("7f000001")) + "|" + Ip.formatV6(Bytes.fromHex("00000000000000000000000000000001")));
+for (wrong in ["", "abc", "0123456789abcdef0"]) { out.push(try { Ip.format(wrong) } catch (e) { e as Bytes }); }
+out.push(try { Ip.formatV4(Bytes.fromHex("00000000000000000000000000000001")) } catch (e) { e as Bytes });
+out.push(try { Ip.formatV6(Bytes.fromHex("7f000001")) } catch (e) { e as Bytes });
+out.join(",")

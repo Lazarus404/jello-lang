@@ -1,0 +1,116 @@
+package std.net;
+
+/* IP addresses as text and as the bytes a packet carries them in: four for IPv4, sixteen for
+ * IPv6, in network order. Parsing gives null for text that is not a numeric address; formatting
+ * throws for bytes of the wrong length. */
+
+// The first twelve bytes of an IPv4-mapped IPv6 address, ::ffff:a.b.c.d.
+let _MAPPED = Bytes.fromHex("00000000000000000000ffff");
+
+// The four bytes of dotted IPv4 TEXT, or null.
+export let parseV4 = fn(text: Bytes): ?Bytes {
+  let parts = text.split(".");
+  if (parts.len() != 4) { return null; };
+  let out = "";
+
+  for (part in parts) {
+    // Digits only, and no leading zero, which some parsers read as octal.
+    if (part == "" || part.get(0) < 48 || part.get(0) > 57 || (part.len() > 1 && part.get(0) == 48)) {
+      return null;
+    };
+    let value: U8 = try { Integer.parse(part) } catch { return null; };
+    out += Bytes.u8(value as I32);
+  }
+  out
+};
+
+/* The sixteen bytes of IPv6 TEXT, or null. A zone ("%en0") is dropped, and a trailing dotted
+ * IPv4 address ("::ffff:192.0.2.1") fills the last two groups. */
+export let parseV6 = fn(text: Bytes): ?Bytes {
+  let zone = text.indexOf("%");
+  let host = zone < 0 ? text : Bytes.slice(text, 0, zone);
+  let tail = "";
+
+  if (host.indexOf(".") >= 0) {
+    let colon = host.lastIndexOf(":");
+    if (colon < 0) { return null; };
+    let v4 = parseV4(Bytes.slice(host, colon + 1, host.len() - colon - 1));
+    if (v4 == null) { return null; };
+    tail = v4 as Bytes;
+    // Keep a "::" that ends just before it, but not a single ":".
+    host = Bytes.slice(host, 0, colon > 0 && host.get(colon - 1) == 58 ? colon + 1 : colon);
+  };
+  let wanted = 8 - tail.len() / 2;
+  let halves = host.split("::");
+  if (halves.len() > 2) { return null; };
+  let left = halves[0] == "" ? [] : halves[0].split(":");
+  let right = halves.len() == 1 || halves[1] == "" ? [] : halves[1].split(":");
+  let given = left.len() + right.len();
+  if (halves.len() == 1 ? given != wanted : given >= wanted) { return null; };
+  let groups = left.copy();
+  while (groups.len() < wanted - right.len()) { groups.push("0"); }
+  groups.appendFrom(right, 0);
+  let out = "";
+
+  for (group in groups) {
+    if (group == "" || group.len() > 4) { return null; };
+    out += try { Bytes.fromHex(Bytes.slice("000", 0, 4 - group.len()) + group) } catch { return null; };
+  }
+  out + tail
+};
+
+// The bytes of TEXT as either family, four or sixteen, or null.
+export let parse = fn(text: Bytes): ?Bytes { text.indexOf(":") >= 0 ? parseV6(text) : parseV4(text) };
+
+// The dotted text of the four bytes IP.
+export let formatV4 = fn(ip: Bytes): Bytes {
+  if (ip.len() != 4) { throw "Ip.formatV4: not 4 bytes"; };
+  `${ip.get(0)}.${ip.get(1)}.${ip.get(2)}.${ip.get(3)}`
+};
+
+/* The text of the sixteen bytes IP as RFC 5952 gives it: lowercase groups without leading zeros,
+ * the first of the longest runs of two or more zero groups as "::", and an IPv4-mapped address
+ * ending in its dotted IPv4 one. */
+export let formatV6 = fn(ip: Bytes): Bytes {
+  if (ip.len() != 16) { throw "Ip.formatV6: not 16 bytes"; };
+  if (Bytes.slice(ip, 0, 12) == _MAPPED) { return "::ffff:" + formatV4(Bytes.slice(ip, 12, 4)); };
+  let groups = Array.new<Bytes>(0);
+  let start = -1;
+  let length = 1;
+  // Where the zero run that reaches the current group began, or -1.
+  let run = -1;
+  let i = 0;
+
+  while (i < 8) {
+    let hex = Bytes.toHex(Bytes.slice(ip, i * 2, 2));
+    let zeros = 0;
+    while (zeros < 3 && hex.get(zeros) == 48) { zeros++; }
+    let group = Bytes.slice(hex, zeros, 4 - zeros);
+    groups.push(group);
+
+    if (group != "0") {
+      run = -1;
+    } else {
+      if (run < 0) { run = i; };
+
+      if (i + 1 - run > length) {
+        start = run;
+        length = i + 1 - run;
+      };
+    }
+    i++;
+  }
+  if (start < 0) { return groups.join(":"); };
+  let left = groups.slice(0, start).join(":");
+  let right = groups.slice(start + length, 8 - start - length).join(":");
+  left + "::" + right
+};
+
+// The text of IP, four bytes or sixteen.
+export let format = fn(ip: Bytes): Bytes {
+  match (ip.len()) {
+    4 => formatV4(ip),
+    16 => formatV6(ip),
+    _ => { throw "Ip.format: not 4 or 16 bytes"; },
+  }
+};
