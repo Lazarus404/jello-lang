@@ -26,6 +26,7 @@ load {
   net_receive_from,
   net_send_to,
   net_send_to_address,
+  net_sender,
   net_send,
   net_close,
   net_local_host,
@@ -55,6 +56,7 @@ let _headers: (Dynamic) -> Bytes = net_udp_headers;
 let _receiveFrom: (Dynamic, I32, I32, I32) -> Bytes = net_receive_from;
 let _sendToHost: (Dynamic, Bytes, Bytes, I32) -> Bool = net_send_to;
 let _sendToAddress: (Dynamic, Bytes, Bytes) -> Bool = net_send_to_address;
+let _duplicate: (Dynamic) -> Dynamic = net_sender;
 let _send: (Dynamic, Bytes) -> Bool = net_send;
 let _close: (Dynamic) -> Bool = net_close;
 let _localHost: (Dynamic) -> Bytes = net_local_host;
@@ -154,6 +156,26 @@ let _takeUnreachable = fn(handle: Dynamic): ?Unreachable {
   }
 };
 
+/* A send-only copy of a socket, which any process may own: it sends from the socket's address
+ * and port, whichever process owns the socket, and receives nothing. Closing the socket leaves it
+ * open, and the other way round. Close a Sender once done: one dropped unclosed keeps its place in
+ * the scheduler's poller until its socket closes. */
+export typedef Sender = { let handle: Dynamic; };
+
+export prototype Sender {
+  init(handle: Dynamic) { this.handle = handle; };
+  // As Socket's sendTo.
+  sendTo(data: Bytes, to: Address) {
+    if (!_sendToAddress(this.handle, data, to.raw)) { _raise(); };
+  };
+  // As Socket's sendToHost.
+  sendToHost(data: Bytes, host: Bytes, port: I32) {
+    if (!_sendToHost(this.handle, data, host, port)) { _raise(); };
+  };
+  // Closes it; whether it was open.
+  close(): Bool { _close(this.handle) };
+};
+
 // A bound UDP socket.
 export typedef Socket = { let handle: Dynamic; };
 
@@ -166,6 +188,13 @@ export prototype Socket {
   // Resolves HOST and sends DATA as one datagram to it and PORT.
   sendToHost(data: Bytes, host: Bytes, port: I32) {
     if (!_sendToHost(this.handle, data, host, port)) { _raise(); };
+  };
+  /* A send-only copy of this socket, owned by the caller and movable to another process; throws
+   * for a stream, a secured socket or a closed one. */
+  sender(): Sender {
+    let copy = _duplicate(this.handle);
+    if (copy == null) { _raise(); };
+    new Sender(copy)
   };
   // Sends DATA to this socket's connected peer, as one datagram.
   send(data: Bytes) {

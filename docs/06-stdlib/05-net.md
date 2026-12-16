@@ -31,6 +31,10 @@ import type { Listener, Stream } from std.net.Tcp;
 | `listen(host: Bytes, port: I32, shared = false): Listener` | a listener on `host`, `""` for every address, and `port`, 0 for any free one |
 | `connect(host: Bytes, port: I32): Stream` | a stream connected to `host` and `port` |
 | `connectWithin(host: Bytes, port: I32, ms: I32): ?Stream` | the same, or `null` once `ms` pass without connecting |
+| `connectFrom(localHost: Bytes, localPort: I32, host: Bytes, port: I32): Stream` | a stream connected to `host` and `port` from that local address, in `host`'s family |
+| `connectFromWithin(localHost: Bytes, localPort: I32, host: Bytes, port: I32, ms: I32): ?Stream` | the same, or `null` once `ms` pass without connecting |
+
+The local port may be one a listener made with `listen`'s `shared` argument holds, which is how a server connects from the port it listens on; a listener that is not shared makes `connectFrom` throw.
 
 | `Listener` method | Description |
 | --- | --- |
@@ -155,6 +159,7 @@ run()
 | --- | --- |
 | `sendTo(data: Bytes, to: Address)` | sends `data` as one datagram to a received address without resolving it |
 | `sendToHost(data: Bytes, host: Bytes, port: I32)` | resolves `host` and sends `data` as one datagram |
+| `sender(): Sender` | a send-only copy of it, owned by the caller and movable to another process; throws for a secured or closed socket |
 | `send(data: Bytes)` | sends `data` to a connected socket's peer as one datagram, which may be empty |
 | `receive(max: I32): Datagram` | the next datagram, up to `max` bytes of it, waiting as long as it takes |
 | `receiveWithin(max: I32, ms: I32): ?Datagram` | the same, or `null` once `ms` pass with none |
@@ -172,6 +177,17 @@ run()
 | `unreachable(): ?Unreachable` | the oldest ICMP error waiting, or `null` |
 | `trafficClass(n: I32): Bool` | sets the IPv4 TOS or IPv6 traffic class, 0 to 255, of datagrams sent; `false` if it cannot |
 | `reportHeaders(on: Bool): Bool` | has each datagram received carry its TTL or hop limit and TOS or traffic class, or stops that; `false` on Windows or for a secured socket |
+
+| `Sender` method | Description |
+| --- | --- |
+| `sendTo(data: Bytes, to: Address)`, `sendToHost(data: Bytes, host: Bytes, port: I32)` | as the socket's, from the socket's address and port |
+| `close(): Bool` | closes it; whether it was open |
+
+A `Sender` shares its socket's address and port but receives nothing. Only a socket's owner may use
+it, so a process that must answer peers another process reads gives the reader's socket's
+`sender()` to the answering one. Closing the socket leaves its senders open, and closing a sender
+leaves the socket open. Close a `Sender` once done: one dropped unclosed keeps a poller registration
+until its socket closes.
 
 A `Datagram` has `data: Bytes` and `address: Address`, the socket address of its sender, and `ttl: I32`
 and `tos: I32`, the TTL or hop limit and the TOS or traffic class it arrived with once the socket asked

@@ -1,0 +1,26 @@
+// expect: v4:true v6:true refused:true
+/* A stream made with connectFrom leaves from the address it is given, which a listener made with
+ * `shared` may hold; a listener that is not shared holds it against the connection. */
+import std.net.Tcp as Tcp;
+
+let seen = fn(host: Bytes, local: Bytes): Bool {
+  let relay = Tcp.listen(local, 0, true);
+  let peer = Tcp.listen(host, 0);
+  let out = Tcp.connectFrom(local, relay.port(), host, peer.port());
+  let accepted = peer.accept();
+  let same = accepted.peerPort() == relay.port() && out.localPort() == relay.port();
+  // The listener the connection shares its port with still takes connections.
+  let other = Tcp.connect(local, relay.port());
+  let listening = relay.acceptWithin(1000) != null;
+  for (s in [out, accepted, other]) { s.close(); }
+  relay.close();
+  peer.close();
+  same && listening
+};
+
+let v4 = seen("127.0.0.1", "127.0.0.1");
+let v6 = seen("::1", "::1");
+let held = Tcp.listen("127.0.0.1", 0);
+let peer = Tcp.listen("127.0.0.1", 0);
+let refused = try { Tcp.connectFrom("127.0.0.1", held.port(), "127.0.0.1", peer.port()); false } catch (_) { true };
+"v4:" + Std.string(v4) + " v6:" + Std.string(v6) + " refused:" + Std.string(refused)

@@ -32,6 +32,7 @@ load {
   net_tcp_listen,
   net_tcp_accept,
   net_tcp_connect,
+  net_tcp_connect_from,
   net_read,
   net_write,
   net_close,
@@ -48,6 +49,7 @@ load {
 let _listen: (Bytes, I32, Bool) -> Dynamic = net_tcp_listen;
 let _accept: (Dynamic, I32) -> Dynamic = net_tcp_accept;
 let _connect: (Bytes, I32, I32) -> Dynamic = net_tcp_connect;
+let _connectFrom: (Bytes, I32, I32, Bytes, I32) -> Dynamic = net_tcp_connect_from;
 // Its last argument, when not 0, lets a message reaching the inbox end the wait.
 let _read: (Dynamic, I32, I32, I32) -> Bytes = net_read;
 let _write: (Dynamic, Bytes) -> Bool = net_write;
@@ -176,3 +178,21 @@ export let connectWithin = fn(host: Bytes, port: I32, ms: I32): ?Stream {
 
 // A stream connected to HOST and PORT.
 export let connect = fn(host: Bytes, port: I32): Stream { connectWithin(host, port, -1) as Stream };
+
+/* As connectWithin, from LOCALHOST and LOCALPORT, in the family of HOST. A listener made with
+ * `shared` at that port may be listening there, as a relay's is; one that is not shared makes it
+ * fail. */
+export let connectFromWithin = fn(localHost: Bytes, localPort: I32, host: Bytes, port: I32, ms: I32): ?Stream {
+  let s = _connectFrom(host, port, ms, localHost, localPort);
+
+  if (s == null) {
+    _unlessTimedOut();
+    return null;
+  };
+  new Stream(s)
+};
+
+// As connect, from LOCALHOST and LOCALPORT, as connectFromWithin says.
+export let connectFrom = fn(localHost: Bytes, localPort: I32, host: Bytes, port: I32): Stream {
+  connectFromWithin(localHost, localPort, host, port, -1) as Stream
+};

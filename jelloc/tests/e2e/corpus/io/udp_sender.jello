@@ -1,0 +1,69 @@
+// expect: ok
+/* A send-only copy of a UDP socket sends from the socket's address and port, from any process,
+ * and closes apart from the socket. */
+import std.concurrent.Process as Process;
+import type { Process, Inbox } from std.concurrent.Process;
+import std.net.Udp as Udp;
+import type { Socket, Datagram } from std.net.Udp;
+
+load { net_udp_bind, net_sender, net_receive_from, net_error } from vm;
+
+let _bind: (Bytes, I32, Bool) -> Dynamic = net_udp_bind;
+let _duplicate: (Dynamic) -> Dynamic = net_sender;
+let _receive: (Dynamic, I32, I32, I32) -> Bytes = net_receive_from;
+let _error: () -> I32 = net_error;
+
+let run = fn(): Bytes {
+  let server = Udp.bind("127.0.0.1", 0);
+  let client = Udp.bind("127.0.0.1", 0);
+  let done = new Inbox<Bool>();
+  let main = Process.self<Bool>(done);
+
+  // Another process sends it, and finishing closes only its copy.
+  let remote = server.sender();
+  let to = client.port();
+  Process.spawn<I32>(fn(_: Inbox<I32>) {
+    remote.sendToHost("remote", "127.0.0.1", to);
+    main.send(true);
+  });
+  System.assert(done.receive());
+  let first = client.receive(64);
+  System.assert(Bytes.eq(first.data, "remote"));
+  System.assert(Udp.portOf(first.address) == server.port());
+
+  // The socket still sends and receives after that.
+  client.sendToHost("ping", "127.0.0.1", server.port());
+  let request = server.receive(64);
+  System.assert(Bytes.eq(request.data, "ping"));
+  server.sendTo("pong", request.address);
+  System.assert(Bytes.eq(client.receive(64).data, "pong"));
+
+  // A copy outlives the socket it was made from, and closing a copy leaves the socket open.
+  let copy = server.sender();
+  let other = server.sender();
+  System.assert(other.close());
+  System.assert(!other.close());
+  server.sendTo("open", request.address);
+  System.assert(Bytes.eq(client.receive(64).data, "open"));
+  let port = server.port();
+  System.assert(server.close());
+  copy.sendTo("after", request.address);
+  let last = client.receive(64);
+  System.assert(Bytes.eq(last.data, "after"));
+  System.assert(Udp.portOf(last.address) == port);
+  System.assert(copy.close());
+
+  // A copy receives nothing: its socket's datagram waits for the socket.
+  let raw = _bind("127.0.0.1", 0, false);
+  let bare = _duplicate(raw);
+  _receive(bare, 64, 10, 0);
+  System.assert(_error() == -2);
+
+  // A closed socket makes none.
+  let refused = false;
+  try { server.sender(); } catch (_) { refused = true; };
+  System.assert(refused);
+  client.close();
+  "ok"
+};
+run()
