@@ -1,0 +1,44 @@
+// expect: v4:32,40 v6:32,40 or:32,40 plain:-1,-1 off:-1,-1 asked:[true, true] closed:false
+/* A socket that asks with reportHeaders has each datagram's TTL or hop limit and TOS or traffic
+ * class, from receive and receiveOr alike; one that does not, or has stopped, gets -1 for both. */
+import std.concurrent.Process as Process;
+import std.net.Udp as Udp;
+import type { Datagram, Socket } from std.net.Udp;
+import type { Inbox } from std.concurrent.Process;
+
+let headers = fn(d: ?Datagram): Bytes {
+  match (d) { null => "none", x => Std.string(x.ttl) + "," + Std.string(x.tos) }
+};
+
+// What socket RECEIVER sees of a datagram sent from a socket at HOST with TTL 32 and TOS 0x28.
+let sent = fn(receiver: Socket, host: Bytes, via: (Socket) -> ?Datagram): Bytes {
+  let out = Udp.bind(host, 0);
+  out.hopLimit(32);
+  out.trafficClass(0x28);
+  out.sendToHost("x", host, receiver.port());
+  let seen = headers(via(receiver));
+  out.close();
+  seen
+};
+
+let waiting = fn(s: Socket): ?Datagram { s.receiveWithin(16, 500) };
+
+let inbox = new Inbox<Bytes>();
+let viaEvent = fn(s: Socket): ?Datagram {
+  match (s.receiveOrWithin(inbox, 16, 500)) { Datagram(d) => d, _ => null }
+};
+
+let v4 = Udp.bind("127.0.0.1", 0);
+let v6 = Udp.bind("::1", 0);
+let plain = Udp.bind("127.0.0.1", 0);
+let asked = [v4.reportHeaders(true), v6.reportHeaders(true)];
+let a = sent(v4, "127.0.0.1", waiting);
+let b = sent(v6, "::1", waiting);
+let c = sent(v4, "127.0.0.1", viaEvent);
+let d = sent(plain, "127.0.0.1", waiting);
+v4.reportHeaders(false);
+let e = sent(v4, "127.0.0.1", waiting);
+let closed = Udp.bind("127.0.0.1", 0);
+closed.close();
+for (s in [v4, v6, plain]) { s.close(); }
+"v4:" + a + " v6:" + b + " or:" + c + " plain:" + d + " off:" + e + " asked:" + Std.string(asked) + " closed:" + Std.string(closed.reportHeaders(true))

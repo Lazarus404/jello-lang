@@ -171,8 +171,11 @@ run()
 | `reportUnreachable(on: Bool): Bool` | lets ICMP errors for datagrams sent reach it, or stops them; `false` but on Linux |
 | `unreachable(): ?Unreachable` | the oldest ICMP error waiting, or `null` |
 | `trafficClass(n: I32): Bool` | sets the IPv4 TOS or IPv6 traffic class, 0 to 255, of datagrams sent; `false` if it cannot |
+| `reportHeaders(on: Bool): Bool` | has each datagram received carry its TTL or hop limit and TOS or traffic class, or stops that; `false` on Windows or for a secured socket |
 
-A `Datagram` has `data: Bytes` and `address: Address`, the socket address of its sender.
+A `Datagram` has `data: Bytes` and `address: Address`, the socket address of its sender, and `ttl: I32`
+and `tos: I32`, the TTL or hop limit and the TOS or traffic class it arrived with once the socket asked
+with `reportHeaders(true)`, else `-1` for both.
 `Address` is a record, `{ raw: Bytes }`, holding that address as the system gives it; `==`
 compares it structurally, so it may be a `HashMap` key, as for sessions per peer. `hostOf`, `ipOf` and
 `portOf` decode it only when asked. `receiveOr` waits as `readOr` does, giving an
@@ -182,7 +185,7 @@ A peer that is gone may answer a datagram with an ICMP error. Only Linux reports
 unconnected socket, and only once it asks with `reportUnreachable(true)`; elsewhere that call
 returns `false`, as it does for a connected or secured socket. Then `receiveOr` gives the oldest
 as `Unreachable`, holding the `address` the datagram was sent to and the ICMP `kind` (its type)
-and `code`, and `Wait.any` gives it as `Ready.Unreachable`; `receive` and `receiveWithin` drop
+and `code` and, for a "fragmentation needed" error, the path's MTU as `data` (else `0`), and `Wait.any` gives it as `Ready.Unreachable`; `receive` and `receiveWithin` drop
 them, and sends to other peers are unaffected.
 
 An IPv6 host, such as `"::"`, takes IPv6 only, so `"0.0.0.0"` and `"::"` may share a port: the
