@@ -1,0 +1,159 @@
+// expect: udp:true once:timeout both:2 spurious:empty closed:timeout removed:true,false,timeout stream:true moved:b many:true foreign:failed message:go timeout stopped
+// schedulers: 4
+import std.concurrent.Process as Process;
+import type { Inbox } from std.concurrent.Process;
+import std.net.Tcp as Tcp;
+import std.net.Udp as Udp;
+import type { Socket } from std.net.Udp;
+import std.net.Wait as Wait;
+import type { Poll, Ready } from std.net.Poll;
+
+let pair = fn() {
+  let listener = Tcp.listen("127.0.0.1", 0);
+  let client = Tcp.connect("127.0.0.1", listener.port());
+  let server = listener.accept();
+  listener.close();
+  (client, server)
+};
+
+let shown = fn(ready: Ready<Bytes>): Bytes {
+  match (ready) {
+    Socket(key) => "socket:" + Std.string(key),
+    Message(value) => "message:" + value,
+    Timeout => "timeout",
+  }
+};
+
+let inbox = new Inbox<Bytes>();
+let me = Process.self<Bytes>(inbox);
+let poll = new Poll();
+let first = Udp.bind("127.0.0.1", 0);
+let second = Udp.bind("127.0.0.1", 0);
+poll.add(Wait.udp(first), 0);
+poll.add(Wait.udp(second), 1);
+
+// A socket that becomes readable while no one waits is reported by the next wait, by its key.
+second.sendToHost("two", "127.0.0.1", second.port());
+let udp = match (poll.wait<Bytes>(inbox, 1000)) {
+  Socket(key) => "udp:" + Std.string(key == 1),
+  other => shown(other),
+};
+
+// Reported once: left unread, it is not reported again until it next becomes readable.
+let once = "once:" + shown(poll.wait<Bytes>(inbox, 20));
+second.receive(64);
+
+// Two readable sockets are both reported, one wait each.
+first.sendToHost("a", "127.0.0.1", first.port());
+second.sendToHost("b", "127.0.0.1", second.port());
+Process.sleep(20);
+let reported = 0;
+for (_ in [1, 2]) {
+  match (poll.wait<Bytes>(inbox, 1000)) {
+    Socket(key) => {
+      (key == 0 ? first : second).receive(64);
+      reported = reported + 1;
+    },
+    _ => {},
+  };
+}
+let both = "both:" + Std.string(reported);
+
+// A datagram read without waiting can still be reported, and the read that follows finds nothing.
+first.sendToHost("s", "127.0.0.1", first.port());
+Process.sleep(20);
+first.receive(64);
+let spurious = match (poll.wait<Bytes>(inbox, 20)) {
+  Socket(_) => first.receiveWithin(64, 0) == null ? "spurious:empty" : "spurious:data",
+  Timeout => "spurious:empty",
+  other => shown(other),
+};
+
+// A socket closed while readable leaves the set and its report with it.
+let doomed = Udp.bind("127.0.0.1", 0);
+poll.add(Wait.udp(doomed), 2);
+doomed.sendToHost("d", "127.0.0.1", doomed.port());
+Process.sleep(20);
+doomed.close();
+let closed = "closed:" + shown(poll.wait<Bytes>(inbox, 20));
+
+let out = Udp.bind("127.0.0.1", 0);
+poll.add(Wait.udp(out), 3);
+let taken = poll.remove(Wait.udp(out));
+let again = poll.remove(Wait.udp(out));
+out.sendToHost("o", "127.0.0.1", out.port());
+let removed = `removed:${taken},${again},${shown(poll.wait<Bytes>(inbox, 20))}`;
+out.close();
+
+let (client, stream) = pair();
+poll.add(Wait.stream(stream), 4);
+client.write("one");
+let streamReady = match (poll.wait<Bytes>(inbox, 1000)) {
+  Socket(key) => "stream:" + Std.string(key == 4),
+  other => shown(other),
+};
+stream.read(64);
+
+// A socket sent to another process leaves the sender's set.
+let travelled = Udp.bind("127.0.0.1", 0);
+let port = travelled.port();
+poll.add(Wait.udp(travelled), 5);
+let taker = Process.spawn<Socket>(fn(sockets: Inbox<Socket>) {
+  let socket = sockets.receive();
+  me.send("taken");
+  me.send(socket.receive(64).data);
+  socket.close();
+});
+taker.send(travelled);
+inbox.receive();
+first.sendToHost("b", "127.0.0.1", port);
+// The taker's report of the datagram may come during the wait or after it, but no socket's does.
+let moved = match (poll.wait<Bytes>(inbox, 20)) {
+  Message(value) => "moved:" + value,
+  Timeout => "moved:" + inbox.receive(),
+  other => shown(other),
+};
+taker.join();
+
+// A wait finds the one readable socket among many as cheaply as among few.
+let crowd = new Poll();
+let sockets: Array<Socket> = [];
+while (sockets.len() < 200) {
+  let socket = Udp.bind("127.0.0.1", 0);
+  crowd.add(Wait.udp(socket), sockets.len());
+  sockets.push(socket);
+}
+let last = sockets[199];
+last.sendToHost("m", "127.0.0.1", last.port());
+let many = match (crowd.wait<Bytes>(inbox, 1000)) {
+  Socket(key) => "many:" + Std.string(key == 199 && last.receiveWithin(64, 0) != null),
+  other => shown(other),
+};
+for (socket in sockets) { socket.close(); }
+
+// A set is its creator's alone: another process using it fails.
+let foreign = Process.spawn<Bytes>(fn(_: Inbox<Bytes>) {
+  let own = Udp.bind("127.0.0.1", 0);
+  poll.add(Wait.udp(own), 0);
+});
+let foreignResult = match (foreign.join()) { Normal => "foreign:kept", _ => "foreign:failed" };
+
+me.send("go");
+let message = shown(poll.wait<Bytes>(inbox, 1000));
+let timeout = shown(poll.wait<Bytes>(inbox, 20));
+let waiting = Process.spawn<Bytes>(fn(waiter: Inbox<Bytes>) {
+  let own = new Poll();
+  let idle = Udp.bind("127.0.0.1", 0);
+  own.add(Wait.udp(idle), 0);
+  me.send("parked");
+  own.wait<Bytes>(waiter);
+});
+inbox.receive();
+Process.sleep(20);
+waiting.stop();
+let stopped = match (waiting.join()) { Stopped => "stopped", _ => "bad" };
+first.close();
+second.close();
+client.close();
+stream.close();
+`${udp} ${once} ${both} ${spurious} ${closed} ${removed} ${streamReady} ${moved} ${many} ${foreignResult} ${message} ${timeout} ${stopped}`

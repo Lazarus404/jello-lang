@@ -1,0 +1,36 @@
+package std.net;
+
+import type { Inbox } from std.concurrent.Process;
+import type { Source } from std.net.Wait;
+
+load { net_poll_new, net_poll_add, net_poll_remove, net_poll_wait } from vm;
+
+let _new: () -> Dynamic = net_poll_new;
+let _add: (Dynamic, Dynamic, I32) -> Bool = net_poll_add;
+let _remove: (Dynamic, Dynamic) -> Bool = net_poll_remove;
+let _wait: (Dynamic, I32) -> I32 = net_poll_wait;
+
+let _handleOf = fn(source: Source): Dynamic {
+  match (source) { Udp(handle) => handle, Stream(handle) => handle, Listener(handle) => handle }
+};
+
+export enum Ready<M> { Socket(key: I32); Message(value: M); Timeout; }
+
+// Sockets that one process waits on together, at a cost that does not grow with them.
+export typedef Poll = { let handle: Dynamic; };
+
+export prototype Poll {
+  init() { this.handle = _new(); };
+  /* Adds SOURCE, a plain socket of the caller's in no other set, which waits report by KEY, 0 or
+   * more. */
+  add(source: Source, key: I32) { _add(this.handle, _handleOf(source), key); };
+  // Takes SOURCE out; whether it was in.
+  remove(source: Source): Bool { _remove(this.handle, _handleOf(source)) };
+  /* The key of a socket a read would find something on, the message that reached INBOX first,
+   * or Timeout once MS milliseconds pass, if MS is not -1. */
+  wait<M>(inbox: Inbox<M>, ms: I32 = -1): Ready<M> {
+    let ready = _wait(this.handle, ms);
+    if (ready >= 0) { return Ready.Socket(ready); };
+    ready == -1 ? Ready.Message(inbox.receive()) : Ready.Timeout
+  };
+};

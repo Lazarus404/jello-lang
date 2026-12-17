@@ -154,6 +154,7 @@ run()
 | `connect(host: Bytes, port: I32, localHost = "", localPort = 0, shared = false): Socket` | a UDP socket bound locally, then connected to one peer |
 | `hostOf(address: Address): Bytes`, `ipOf(address: Address): Bytes` | the host of `address`, as text and as the bytes [`std.net.Ip`](#stdnetip) gives |
 | `portOf(address: Address): I32` | the port of `address` |
+| `addressOf(ip: Bytes, port: I32): Address` | the address of an IP's 4 or 16 bytes, as [`std.net.Ip`](#stdnetip) gives them, and a port; equal to a datagram's from them; throws for anything else |
 
 | `Socket` method | Description |
 | --- | --- |
@@ -194,7 +195,11 @@ and `tos: I32`, the TTL or hop limit and the TOS or traffic class it arrived wit
 with `reportHeaders(true)`, else `-1` for both.
 `Address` is a record, `{ raw: Bytes }`, holding that address as the system gives it; `==`
 compares it structurally, so it may be a `HashMap` key, as for sessions per peer. `hostOf`, `ipOf` and
-`portOf` decode it only when asked. `receiveOr` waits as `readOr` does, giving an
+`portOf` decode it only when asked. `addressOf` builds one from an IP's bytes and a port, so that a
+relay sending to the same peer again and again builds its address once and sends with `sendTo`.
+It equals the address of a datagram from that IP and port, except a scoped (link-local) IPv6 one.
+A socket bound to every address may see an IPv4 sender as IPv6, `::ffff:a.b.c.d`; build its
+address from those 16 bytes, which `ipOf` gives. `receiveOr` waits as `readOr` does, giving an
 `Event<M> { Datagram(value: Datagram); Unreachable(value: Unreachable); Message(value: M); }`.
 
 A peer that is gone may answer a datagram with an ICMP error. Only Linux reports these to an
@@ -351,6 +356,71 @@ let run = fn(): Bytes {
     match (Wait.any<Bytes>([Wait.udp(sockets[0]), Wait.udp(sockets[1])], inbox, 1000)) {
       Socket(i) => {
         seen.push(Std.string(i) + ":" + sockets[i].receive(64).data);
+        sockets[0].sendToHost("one", "127.0.0.1", sockets[0].port());
+      },
+      _ => seen.push("none"),
+    };
+  }
+  seen.join(" ")
+};
+run()
+```
+
+## std.net.Poll
+
+`Wait.any` looks at every source on every call, which suits a few sockets. A process that waits
+on many, such as a relay serving thousands of peers, keeps them in a `Poll` instead: a socket
+joins once, and a wait costs the same however many have joined.
+
+```text
+import type { Poll, Ready } from std.net.Poll;
+export enum Ready<M> { Socket(key: I32); Message(value: M); Timeout; }
+```
+
+Each socket joins under a key of the caller's choosing, 0 or more, such as its index in an
+array, and waits report it by that key. A wait reports a socket once each time it becomes
+readable: with data, the other end closing, or an error. A socket reported and left unread is not
+reported again until more arrives, so whoever handles the report reads until a read finds
+nothing. A report can also come for data already read, and the read then finds nothing. A socket
+leaves the set when it is taken out, closed, secured or sent to another process. `Message` comes
+only when no socket is ready, and `Timeout` once `ms` pass, if `ms` is not -1. A UDP socket that
+asked for ICMP errors takes them with `unreachable` or `receiveOr`.
+
+A set belongs to the process that made it, and any other process using it fails. Its sockets must
+belong to that process too, be plain rather than secured, and be in no other set.
+
+| Method | Description |
+| --- | --- |
+| `new Poll()` | an empty set, belonging to the caller |
+| `add(source: Wait.Source, key: I32)` | adds a socket, reported by `key` |
+| `remove(source: Wait.Source): Bool` | takes a socket out; whether it was in |
+| `wait<M>(inbox: Inbox<M>, ms: I32 = -1): Ready<M>` | the key of a readable socket, a message, or `Timeout` once `ms` pass |
+
+```jello
+// expect: two one
+import type { Inbox } from std.concurrent.Process;
+import std.net.Udp as Udp;
+import type { Datagram } from std.net.Udp;
+import std.net.Wait as Wait;
+import type { Poll } from std.net.Poll;
+
+let run = fn(): Bytes {
+  let sockets = [Udp.bind("127.0.0.1", 0), Udp.bind("127.0.0.1", 0)];
+  let poll = new Poll();
+  poll.add(Wait.udp(sockets[0]), 0);
+  poll.add(Wait.udp(sockets[1]), 1);
+  let inbox = new Inbox<Bytes>();
+  sockets[1].sendToHost("two", "127.0.0.1", sockets[1].port());
+  let seen: Array<Bytes> = [];
+  for (_ in [1, 2]) {
+    match (poll.wait<Bytes>(inbox, 1000)) {
+      Socket(key) => {
+        // Read until a read finds nothing.
+        let datagram = sockets[key].receiveWithin(64, 0);
+        while (datagram != null) {
+          seen.push((datagram as Datagram).data);
+          datagram = sockets[key].receiveWithin(64, 0);
+        }
         sockets[0].sendToHost("one", "127.0.0.1", sockets[0].port());
       },
       _ => seen.push("none"),

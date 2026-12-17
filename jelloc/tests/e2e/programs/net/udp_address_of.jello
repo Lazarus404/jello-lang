@@ -1,0 +1,47 @@
+// expect: v4:true,true,true,ping v6:true,true,true,ping any:true 127.0.0.1:9|::1:65535 thrown thrown thrown
+// An address built from an IP's bytes and a port equals the one a datagram from them carries, so
+// it finds that sender's entry in a map, and a socket sends to it without resolving a host; a
+// 3-byte IP and ports below 0 and above 65535 throw.
+import type { HashMap } from std.core.HashMap;
+import std.net.Ip as Ip;
+import std.net.Udp as Udp;
+import type { Address } from std.net.Udp;
+
+let check = fn(host: Bytes): Bytes {
+  let a = Udp.bind(host, 0);
+  let b = Udp.bind(host, 0);
+  let fromA = Udp.addressOf(Ip.parse(host) as Bytes, a.port());
+  let peers = new HashMap<Address, Bytes>();
+  peers.set(fromA, "a");
+  a.sendToHost("hi", host, b.port());
+  let got = b.receive(64);
+  b.sendTo("ping", fromA);
+  let back = a.receive(64).data;
+  a.close();
+  b.close();
+  `${got.address == fromA},${peers.get(got.address) == "a"},${Udp.portOf(fromA) == Udp.portOf(got.address)},${back}`
+};
+
+// A socket bound to every address may see an IPv4 sender as IPv6; its address built from the bytes
+// ipOf gives still equals it.
+let anyAddress = fn(): Bytes {
+  let any = Udp.bind("", 0);
+  let a = Udp.bind("127.0.0.1", 0);
+  a.sendToHost("hi", "127.0.0.1", any.port());
+  let got = any.receive(64);
+  let same = got.address == Udp.addressOf(Udp.ipOf(got.address), a.port());
+  any.close();
+  a.close();
+  "any:" + Std.string(same)
+};
+
+let shown = fn(ip: Bytes, port: I32): Bytes {
+  let address = Udp.addressOf(Ip.parse(ip) as Bytes, port);
+  Udp.hostOf(address) + ":" + Std.string(Udp.portOf(address))
+};
+
+let refused = fn(ip: Bytes, port: I32): Bytes {
+  try { Udp.addressOf(ip, port); "kept" } catch (_) { "thrown" }
+};
+
+`v4:${check("127.0.0.1")} v6:${check("::1")} ${anyAddress()} ${shown("127.0.0.1", 9)}|${shown("::1", 65535)} ${refused("\x7f\x00\x00", 1)} ${refused(Ip.parse("127.0.0.1") as Bytes, -1)} ${refused(Ip.parse("127.0.0.1") as Bytes, 65536)}`

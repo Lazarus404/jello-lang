@@ -39,6 +39,7 @@ load {
   net_address_host,
   net_address_ip,
   net_address_port,
+  net_address_of,
   net_error,
   net_error_text,
 } from vm;
@@ -69,6 +70,7 @@ let _peerIp: (Dynamic) -> Bytes = net_peer_ip;
 let _addressHost: (Bytes) -> Bytes = net_address_host;
 let _addressPort: (Bytes) -> I32 = net_address_port;
 let _addressIp: (Bytes) -> Bytes = net_address_ip;
+let _addressOf: (Bytes, I32) -> Bytes = net_address_of;
 let _error: () -> I32 = net_error;
 let _errorText: (I32) -> Bytes = net_error_text;
 
@@ -98,6 +100,14 @@ export let ipOf = fn(address: Address): Bytes { _addressIp(address.raw) };
 
 // The port of ADDRESS.
 export let portOf = fn(address: Address): I32 { _addressPort(address.raw) };
+
+/* The address of IP, the 4 or 16 bytes std.net.Ip gives, and PORT, equal to one received from
+ * them, to send to without resolving a host each time; throws for any other IP or port. */
+export let addressOf = fn(ip: Bytes, port: I32): Address {
+  let raw = _addressOf(ip, port);
+  if (raw.len() == 0) { _raise(); };
+  { raw: raw }
+};
 
 let _sender = fn(handle: Dynamic): Address { { raw: _peerAddress(handle) } };
 

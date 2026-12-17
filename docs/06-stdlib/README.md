@@ -58,6 +58,7 @@ Std.string(evens) + " " + joined + " " + Std.string(list.len()) + " " + o.toStri
 | [`std.net.Tls`](05-net.md#stdnettls) | yes | TLS configurations and secured streams |
 | [`std.net.Dtls`](05-net.md#stdnetdtls) | yes | DTLS clients and servers over UDP sockets |
 | [`std.net.Wait`](05-net.md#stdnetwait) | yes | waiting on several sockets and the inbox at once |
+| [`std.net.Poll`](05-net.md#stdnetpoll) | yes | waiting on many sockets and the inbox at once, at a cost that does not grow with them |
 | [`std.net.Ip`](05-net.md#stdnetip) | yes | IP addresses as text and as bytes |
 | [`std.net.Http`](05-net.md#stdnethttp) | yes | an HTTP/1.1 server and client |
 | [`std.sys.Platform`](03-io.md#stdsysplatform) | yes | the operating system, the processor and the temporary directory |
