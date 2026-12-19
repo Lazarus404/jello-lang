@@ -306,14 +306,14 @@ export let integerBits = fn(ty: I32): I32 {
     : 32
 };
 /** The code flag of a big-endian bits segment. A segment's code is its width in bits, 0 for a
- * rest, plus its kind and byte-order flags. */
-export const BITS_BIG = 64;
+ * rest, plus its kind and byte-order flags, which sit above the widest, `bytes(511)`. */
+export const BITS_BIG = 4096;
 // The code flag of an `f32` bits segment.
-export const BITS_FLOAT = 128;
+export const BITS_FLOAT = 8192;
 // The code flag of a fixed `bytes(N)` segment.
-export const BITS_BYTES = 256;
+export const BITS_BYTES = 16384;
 // Returns the width in bits of the bits segment with code `code`, 0 for a rest.
-export let segmentWidth = fn(code: I32): I32 { (code & BITS_BYTES) != 0 ? code & 255 : code & 63 };
+export let segmentWidth = fn(code: I32): I32 { code & (BITS_BIG - 1) };
 
 /** Returns the type of the value of the bits segment with code `code`; Bytes for a rest, F32 for
  * an `f32`, and otherwise I32. */

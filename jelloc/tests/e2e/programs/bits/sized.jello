@@ -1,0 +1,55 @@
+// expect: ok
+/* Fixed bytes(N) segments of every size whose width in bits once ran into a segment's kind and
+ * byte-order flags (8, 16, 24 and 32 bytes and up), beside f32 and big-endian neighbours, in
+ * builders, patterns and a bytes layout. */
+let ramp = fn(n: I32): Bytes {
+  let out = "";
+  let i = 0;
+  while (i < n) { out += Bytes.u8(i & 255); i++; }
+  out
+};
+
+// Each size is a literal, as a fixed segment's must be; each packs, then reads back BODY.
+let roundTrip = fn(n: I32, body: Bytes): Bytes {
+  let expected = bits[u16.be(7)] + body + bits[f32.be(1.5)];
+  let check = fn(packed: Bytes): Bool { packed == expected };
+
+  match (n) {
+    8 => match (check(bits[u16.be(7), bytes(8)(body), f32.be(1.5)]) ? expected : "") {
+      bits[u16.be(7), bytes(8)(got), f32.be(1.5)] => got, _ => "",
+    },
+    16 => match (check(bits[u16.be(7), bytes(16)(body), f32.be(1.5)]) ? expected : "") {
+      bits[u16.be(7), bytes(16)(got), f32.be(1.5)] => got, _ => "",
+    },
+    24 => match (check(bits[u16.be(7), bytes(24)(body), f32.be(1.5)]) ? expected : "") {
+      bits[u16.be(7), bytes(24)(got), f32.be(1.5)] => got, _ => "",
+    },
+    32 => match (check(bits[u16.be(7), bytes(32)(body), f32.be(1.5)]) ? expected : "") {
+      bits[u16.be(7), bytes(32)(got), f32.be(1.5)] => got, _ => "",
+    },
+    64 => match (check(bits[u16.be(7), bytes(64)(body), f32.be(1.5)]) ? expected : "") {
+      bits[u16.be(7), bytes(64)(got), f32.be(1.5)] => got, _ => "",
+    },
+    511 => match (check(bits[u16.be(7), bytes(511)(body), f32.be(1.5)]) ? expected : "") {
+      bits[u16.be(7), bytes(511)(got), f32.be(1.5)] => got, _ => "",
+    },
+    _ => "",
+  }
+};
+
+for (n in [8, 16, 24, 32, 64, 511]) { System.assert(roundTrip(n, ramp(n)) == ramp(n)); }
+
+typedef Wide = bytes-layout.be {
+  let tag: u16;
+  let id: bytes(16);
+  let key: bytes(32);
+  let scale: f32;
+};
+
+let wide = Wide.pack({ tag: 9, id: ramp(16), key: ramp(32), scale: 2.5 });
+System.assert(wide.len() == 2 + 16 + 32 + 4);
+match (Wide.unpack(wide)) {
+  null => System.assert(false),
+  got => System.assert(got.tag == 9 && got.id == ramp(16) && got.key == ramp(32) && got.scale == 2.5),
+};
+"ok"

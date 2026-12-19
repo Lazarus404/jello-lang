@@ -206,7 +206,8 @@ code points. An index out of range traps.
 | `copy(text: Bytes): ByteBuffer` | a new buffer holding the bytes of `text` |
 | `u8(value: I32): Bytes` | the one byte `value`; outside 0 to 255 traps |
 | `xor(left: Bytes, right: Bytes): Bytes` | the bytewise exclusive-or; both values must have the same length |
-| `crc32(data: Bytes): I32` | CRC-32 using the zlib polynomial, as an I32 bit pattern |
+| `crc32(data: Bytes, previous: I32 = 0): I32` | CRC-32 using the zlib polynomial, as an I32 bit pattern |
+| `crc32Range(data: Bytes, start: I32, end: I32, previous: I32 = 0): I32` | `crc32` of the bytes from `start` up to, not including, `end`, without copying them; a range outside `data` throws |
 
 The separator of `split` and the pattern of `replace` and `replaceAll` must not be empty; each
 throws when it is. `join(split(t, s), s)` is `t`.
@@ -224,7 +225,9 @@ Std.string(parts) + " " + "a-b-c".replaceAll("-", "+") + " [" + line.trim() + "]
 ```
 
 `crc32` may be negative because Jello represents its 32 result bits as an `I32`; cast it to `I64`
-and mask when comparing an unsigned published checksum.
+and mask when comparing an unsigned published checksum. `previous` is the CRC-32 of the bytes
+before `data`, so `crc32(b, crc32(a))` is `crc32(a + b)`, and a message can be checksummed in
+parts.
 
 ```jello
 // expect: ffff true

@@ -16,7 +16,7 @@ load {
   unicode_map_spaces,
   bytes_u8,
   bytes_xor,
-  bytes_crc32,
+  bytes_crc32_range,
   bytes_hex,
   bytes_from_hex,
   bytes_base64,
@@ -47,8 +47,18 @@ export let utf8MapSpaces: (Bytes) -> Bytes = unicode_map_spaces;
 export let u8: (I32) -> Bytes = bytes_u8;
 // The bytewise exclusive-or of equally sized LEFT and RIGHT.
 export let xor: (Bytes, Bytes) -> Bytes = bytes_xor;
-// CRC-32 (zlib polynomial) as an I32 bit pattern.
-export let crc32: (Bytes) -> I32 = bytes_crc32;
+let _crc32Range: (Bytes, I32, I32, I32) -> I32 = bytes_crc32_range;
+
+/* CRC-32 (zlib polynomial) of DATA as an I32 bit pattern. PREVIOUS, the CRC-32 of bytes before
+ * DATA, continues it, so crc32(b, crc32(a)) is crc32(a + b). */
+export let crc32 = fn(data: Bytes, previous: I32 = 0): I32 { _crc32Range(data, 0, data.len(), previous) };
+
+/* The CRC-32 of DATA's bytes from START up to, not including, END, continuing PREVIOUS as crc32
+ * does; a range outside DATA throws. */
+export let crc32Range = fn(data: Bytes, start: I32, end: I32, previous: I32 = 0): I32 {
+  if (start < 0 || end < start || end > data.len()) { throw "Bytes.crc32Range: out of range"; };
+  _crc32Range(data, start, end, previous)
+};
 
 let _fromHex: (Bytes) -> Dynamic = bytes_from_hex;
 let _base64: (Bytes, Bool) -> Bytes = bytes_base64;
