@@ -24,6 +24,7 @@ load {
   net_udp_report_headers,
   net_udp_headers,
   net_receive_from,
+  net_receive_many,
   net_send_to,
   net_send_to_address,
   net_sender,
@@ -55,6 +56,7 @@ let _reportHeaders: (Dynamic, Bool) -> Bool = net_udp_report_headers;
 let _headers: (Dynamic) -> Bytes = net_udp_headers;
 // Its last argument, when not 0, lets a message reaching the inbox end the wait.
 let _receiveFrom: (Dynamic, I32, I32, I32) -> Bytes = net_receive_from;
+let _receiveMany: (Dynamic, I32, I32) -> Bytes = net_receive_many;
 let _sendToHost: (Dynamic, Bytes, Bytes, I32) -> Bool = net_send_to;
 let _sendToAddress: (Dynamic, Bytes, Bytes) -> Bool = net_send_to_address;
 let _duplicate: (Dynamic) -> Dynamic = net_sender;
@@ -154,12 +156,15 @@ export enum Event<M> {
   Message(value: M);
 }
 
+// The address packed at AT in RAW: its length, one byte, then its bytes.
+let _addressAt = fn(raw: Bytes, at: I32): Address { { raw: Bytes.slice(raw, at + 1, Bytes.get_u8(raw, at)) } };
+
 let _takeUnreachable = fn(handle: Dynamic): ?Unreachable {
   let raw = _unreachable(handle);
   if (Bytes.len(raw) == 0) { return null; };
   let len = Bytes.get_u8(raw, 0);
   {
-    address: { raw: Bytes.slice(raw, 1, len) },
+    address: _addressAt(raw, 0),
     kind: Bytes.get_u8(raw, len + 1),
     code: Bytes.get_u8(raw, len + 2),
     data: match (Bytes.slice(raw, len + 3, 4)) { bits[u32.be(info)] => info, _ => 0 },
@@ -222,6 +227,27 @@ export prototype Socket {
       return null;
     };
     _received(this.handle, data)
+  };
+  /* The datagrams already waiting, up to COUNT of them, and never more than 64, and up to MAX
+   * bytes of each, taken without waiting and, where the system can, with one call to it: fewer
+   * than that only when no more were waiting, and none when none was. An error met after some
+   * were taken is thrown by the next receive. */
+  receiveMany(max: I32, count: I32): Array<Datagram> {
+    let packed = _receiveMany(this.handle, max, count);
+    if ((Bytes.len(packed) == 0) && (_error() != 0)) { _raise(); };
+    let taken = Array.new<Datagram>(0);
+    let at = 0;
+
+    while (at < Bytes.len(packed)) {
+      let address = _addressAt(packed, at);
+      at += 1 + Bytes.get_u8(packed, at);
+      let size = (Bytes.get_u8(packed, at + 3) << 8) | Bytes.get_u8(packed, at + 4);
+      let data = Bytes.slice(packed, at + 5, size);
+      taken.push(Bytes.get_u8(packed, at) != 0 ? new Datagram(data, address, Bytes.get_u8(packed, at + 1), Bytes.get_u8(packed, at + 2))
+        : new Datagram(data, address));
+      at += 5 + size;
+    }
+    taken
   };
   /* As receive, but should a message reach INBOX before any datagram, it is
    * received instead; a datagram already waiting is received first. */

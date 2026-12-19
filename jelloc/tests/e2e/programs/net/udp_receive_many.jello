@@ -1,0 +1,57 @@
+// expect: 0|3 one,,three true|2 four,fivefive|1 abcd|64 6|true|2 1|thrown
+/* receiveMany takes what is already waiting, in order, each with its sender, up to the count asked
+ * for and no more, and never waits: none when none is waiting, an empty datagram as one, a long one
+ * cut to MAX as receive cuts it, and more than one call's worth in the next call. Its TTL and TOS
+ * are those receive gives. An error on a connected socket is thrown once, while every datagram
+ * waiting with it still arrives, in whichever order the system gives them. A closed socket
+ * throws. */
+import std.concurrent.Process as Process;
+import std.net.Ip as Ip;
+import std.net.Udp as Udp;
+import type { Datagram } from std.net.Udp;
+
+let a = Udp.bind("127.0.0.1", 0);
+let b = Udp.bind("127.0.0.1", 0);
+let fromA = Udp.addressOf(Ip.parse("127.0.0.1") as Bytes, a.port());
+let datas = fn(got: Array<Datagram>): Bytes { got.map(fn(d: Datagram): Bytes { d.data }).join(",") };
+let sent = fn(all: Array<Bytes>) {
+  for (data in all) { a.sendToHost(data, "127.0.0.1", b.port()); }
+  Process.sleep(50);
+};
+
+let none = b.receiveMany(2048, 8).len();
+sent(["one", "", "three", "four", "fivefive"]);
+let first = b.receiveMany(2048, 3);
+let senders = first.first(fn(d: Datagram): Bool { d.address != fromA }) == null;
+let rest = b.receiveMany(2048, 64);
+sent(["abcdefghij"]);
+let cut = b.receiveMany(4, 8);
+let many = Array.new<Bytes>(0);
+while (many.len() < 70) { many.push("x"); }
+sent(many);
+let (wave, after) = (b.receiveMany(2048, 100).len(), b.receiveMany(2048, 100).len());
+
+b.reportHeaders(true);
+sent(["h1", "h2"]);
+let one = b.receive(64);
+let other = b.receiveMany(64, 8)[0];
+let headers = one.ttl == other.ttl && one.tos == other.tos;
+
+let near = Udp.bind("127.0.0.1", 0);
+let joined = Udp.connect("127.0.0.1", near.port());
+near.sendToHost("p1", "127.0.0.1", joined.port());
+near.sendToHost("p2", "127.0.0.1", joined.port());
+near.close();
+joined.send("gone");
+Process.sleep(50);
+let (got, raised) = (0, 0);
+for (_ in [1, 2, 3, 4]) {
+  try { got += joined.receiveMany(64, 8).len(); } catch (_) { raised += 1; };
+}
+joined.close();
+a.close();
+b.close();
+let closed = try { b.receiveMany(64, 8); "taken" } catch (_) { "thrown" };
+
+Bytes.join([Std.string(none), `${first.len()} ${datas(first)} ${senders}`, `${rest.len()} ${datas(rest)}`,
+  `${cut.len()} ${datas(cut)}`, `${wave} ${after}`, Std.string(headers), `${got} ${raised}`, closed], "|")

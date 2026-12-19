@@ -164,6 +164,7 @@ run()
 | `send(data: Bytes)` | sends `data` to a connected socket's peer as one datagram, which may be empty |
 | `receive(max: I32): Datagram` | the next datagram, up to `max` bytes of it, waiting as long as it takes |
 | `receiveWithin(max: I32, ms: I32): ?Datagram` | the same, or `null` once `ms` pass with none |
+| `receiveMany(max: I32, count: I32): Array<Datagram>` | the datagrams already waiting, up to `count` of them (64 at most) and `max` bytes of each, without waiting; fewer than that only when no more were waiting |
 | `receiveOr<M>(inbox: Inbox<M>, max: I32): Event<M>` | as `receive`, or the next message, whichever comes first |
 | `receiveOrWithin<M>(inbox: Inbox<M>, max: I32, ms: I32): ?Event<M>` | the same, or `null` once `ms` pass with neither |
 | `port(): I32` | the port it is bound to, the one chosen when it was asked for 0 |
@@ -202,11 +203,16 @@ A socket bound to every address may see an IPv4 sender as IPv6, `::ffff:a.b.c.d`
 address from those 16 bytes, which `ipOf` gives. `receiveOr` waits as `readOr` does, giving an
 `Event<M> { Datagram(value: Datagram); Unreachable(value: Unreachable); Message(value: M); }`.
 
+`receiveMany` serves a process that reads a busy socket once it is ready, as from a `Poll` set:
+Linux takes the whole batch with one system call (`recvmmsg`), and other systems loop. Because it
+says when the socket ran dry, a reader stops there rather than make one more call to find out. An
+error met after some datagrams were taken is thrown by the next receive. A secured socket throws.
+
 A peer that is gone may answer a datagram with an ICMP error. Only Linux reports these to an
 unconnected socket, and only once it asks with `reportUnreachable(true)`; elsewhere that call
 returns `false`, as it does for a connected or secured socket. Then `receiveOr` gives the oldest
 as `Unreachable`, holding the `address` the datagram was sent to and the ICMP `kind` (its type)
-and `code` and, for a "fragmentation needed" error, the path's MTU as `data` (else `0`), and `Wait.any` gives it as `Ready.Unreachable`; `receive` and `receiveWithin` drop
+and `code` and, for a "fragmentation needed" error, the path's MTU as `data` (else `0`), and `Wait.any` gives it as `Ready.Unreachable`; `receive`, `receiveWithin` and `receiveMany` drop
 them, and sends to other peers are unaffected.
 
 An IPv6 host, such as `"::"`, takes IPv6 only, so `"0.0.0.0"` and `"::"` may share a port: the

@@ -1,10 +1,10 @@
 // expect: |Zg==|Zm8=|Zm9v|Zm9vYg==|Zm9vYmE=|Zm9vYmFy|+vv8/f7/|-vv8_f7_|Zm9vYg
-// expect: foobar|foob|fooba|fooba|true|00ff10ab|true|ffff|true
+// expect: foobar|foob|fooba|fooba|true|00ff10ab|true|ffff|true|true|true
 // expect: Bytes.fromHex: not hexadecimal|Bytes.fromHex: not hexadecimal|Bytes.fromBase64: not Base64
 // expect: Bytes.fromBase64: not Base64|Bytes.fromBase64: not Base64|Bytes.fromBase64: not Base64
 /* Base64's published answers (RFC 4648), in both alphabets, and reading
- * them back, with and without padding; hexadecimal both ways; and the text
- * that is in neither. */
+ * them back, with and without padding; hexadecimal both ways; CRC-32's
+ * published answers; and the text that is in neither. */
 let error = fn(f: () -> Bytes): Bytes { try { f() } catch (e) { Std.string(e) } };
 let high = Bytes.fromHex("fafbfcfdfeff");
 Bytes.join([
@@ -16,7 +16,9 @@ Bytes.join([
     + "|" + Bytes.fromBase64("Zm9vYmE", true) + "|"
     + Std.string(Bytes.fromBase64("-vv8_f7_", true) == high) + "|" + Bytes.fromHex("00FF10ab").toHex()
     + "|" + Std.string(Bytes.fromHex("") == "") + "|" + Bytes.xor("\x0f\xf0", "\xf0\x0f").toHex()
-    + "|" + Std.string(((Bytes.crc32("123456789") as I64) & 0xffffffff) == 0xcbf43926),
+    + "|" + Std.string(((Bytes.crc32("123456789") as I64) & 0xffffffff) == 0xcbf43926)
+    + "|" + Std.string(Bytes.crc32("") == 0)
+    + "|" + Std.string(((Bytes.crc32("The quick brown fox jumps over the lazy dog") as I64) & 0xffffffff) == 0x414fa339),
   error(fn() { Bytes.fromHex("abc") }) + "|" + error(fn() { Bytes.fromHex("0g") }) + "|"
     + error(fn() { Bytes.fromBase64("Zm9v YmFy") }),
   error(fn() { Bytes.fromBase64("+vv8", true) }) + "|" + error(fn() { Bytes.fromBase64("Zm9vZ") })
