@@ -9,7 +9,7 @@ JLO_TOOL="$1" JELLOVM="$2" NATIVE="$3/test_native.jdll"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 TMP="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "${TMP}"' EXIT
-unset JELLO_JDLL_PATH
+unset JELLO_JDLL_PATH JELLO_ROOT
 
 failures=0
 fail() {
@@ -71,12 +71,51 @@ mv "${TMP}/prog/twice" "${TMP}/away/twice"
 check "a boot image without its library" 1 \
   "twice: twice: cannot find test_native.jdll in ${TMP}/away/jdll, ${TMP}/away, ., ${TMP}/lib (offset 112)" \
   "${TMP}/away/twice"
+# An installation's libraries, named by JELLO_ROOT, are the last place looked.
+mkdir -p "${TMP}/root/lib"
+check "JELLO_ROOT/lib is searched last" 1 \
+  "twice: twice: cannot find test_native.jdll in ${TMP}/away/jdll, ${TMP}/away, ., ${TMP}/lib, ${TMP}/root/lib (offset 112)" \
+  env JELLO_ROOT="${TMP}/root" "${TMP}/away/twice"
+cp "${NATIVE}" "${TMP}/root/lib/"
+check "a boot image finds its library in JELLO_ROOT/lib" 0 42001 \
+  env JELLO_ROOT="${TMP}/root" "${TMP}/away/twice" --boot --no-jit
+rm -r "${TMP}/root"
 check "--bundle copies the libraries" 0 "" \
   "${VM}" --boot --bundle --jdll-path "${TMP}/path" -o "${TMP}/away/twice" "${PROG}"
 rm "${TMP}/path/test_native.jdll"
 check "a bundled boot image runs anywhere, every argument its program's" 0 42001 \
   "${TMP}/away/twice" --boot --no-jit
 cmp -s "${NATIVE}" "${TMP}/away/jdll/test_native.jdll" || fail "--bundle: jdll/test_native.jdll differs"
+
+# A sealed image looks only in jdll/ beside it and beside it, whatever else holds the library.
+mkdir "${TMP}/sealed"
+cp "${NATIVE}" "${TMP}/path/"
+check "--sealed writes a boot image" 0 "" \
+  "${VM}" --boot --sealed --jdll-path "${TMP}/path" -o "${TMP}/sealed/twice" "${PROG}"
+mkdir -p "${TMP}/root/lib"
+for place in cwd lib root/lib; do cp "${NATIVE}" "${TMP}/${place}/"; done
+SEALED_MISSING="twice: twice: cannot find test_native.jdll in ${TMP}/sealed/jdll, ${TMP}/sealed (offset 112)"
+check "a sealed image looks only beside itself" 1 "${SEALED_MISSING}" \
+  env JELLO_JDLL_PATH="${TMP}/path" JELLO_ROOT="${TMP}/root" "${TMP}/sealed/twice"
+check "--check-boot reports a missing library" 1 \
+  "jello: ${TMP}/sealed/twice: cannot find test_native.jdll in ${TMP}/sealed/jdll, ${TMP}/sealed (offset 112)" \
+  env JELLO_JDLL_PATH="${TMP}/path" JELLO_ROOT="${TMP}/root" "${VM}" --check-boot "${TMP}/sealed/twice"
+mkdir "${TMP}/sealed/jdll"
+cp "${NATIVE}" "${TMP}/sealed/jdll/"
+check "a sealed image finds its library in jdll/" 0 42001 "${TMP}/sealed/twice" --boot --no-jit
+check "--check-boot loads the program without running it" 0 "" "${VM}" --check-boot "${TMP}/sealed/twice"
+check "--check-boot takes an open image too" 0 "" "${VM}" --check-boot "${TMP}/away/twice"
+check "--check-boot needs a boot image" 1 "jello: ${PROG} is not a boot image" "${VM}" --check-boot "${PROG}"
+# Making a sealed image bundles only what --jdll-path and the VM's own folder hold, not a stray copy
+# beside the program, in the current directory or on JELLO_JDLL_PATH.
+rm "${TMP}/lib/test_native.jdll"
+cp "${NATIVE}" "${TMP}/prog/"
+check "a sealed build ignores stray libraries" 1 \
+  "jello: ${PROG}: cannot find test_native.jdll in ${TMP}/bin, ${TMP}/lib (offset 112)" \
+  env JELLO_JDLL_PATH="${TMP}/path" JELLO_ROOT="${TMP}/root" \
+  "${VM}" --boot --bundle --sealed -o "${TMP}/sealed/stray" "${PROG}"
+[[ ! -e "${TMP}/sealed/stray" ]] || fail "a sealed build that failed left ${TMP}/sealed/stray"
+rm -r "${TMP}/root" "${TMP}/prog/test_native.jdll" "${TMP}/path/test_native.jdll" "${TMP}/cwd/test_native.jdll"
 
 # tls.jdll, which a program using TLS imports, is bundled as any library is.
 "${JLO_TOOL}" asm "${ROOT}/tests/bytecode/boot/tls_version.jlo.txt" -o "${TMP}/prog/tls.jlo"
@@ -88,7 +127,9 @@ check "a bundled program using TLS runs anywhere" 0 "Mbed TLS 3.5.1" "${TMP}/awa
 
 USAGE="usage: jello [--no-jit | --require-jit] [--jit-report] [--schedulers <n>] [--jdll-path <dirs>]
              <program.jlo> [args...]
-       jello --boot [--bundle] [--jdll-path <dirs>] [-o <executable>] <program.jlo>
+       jello --boot [--bundle] [--sealed] [--jdll-path <dirs>] [-o <executable>]
+             <program.jlo>
+       jello --check-boot <executable>
        jello --jit-available
        jello --version"
 check "--boot without a program" 2 \

@@ -962,7 +962,8 @@ first it can open (the [jello](02-jello.md#native-libraries) page has the detail
 3. each directory given with `jello --jdll-path`;
 4. the current directory;
 5. each directory in the `JELLO_JDLL_PATH` environment variable;
-6. the directory `jello` is in, and then `../lib` from there.
+6. the directory `jello` is in, and then `../lib` from there;
+7. `lib/` in the `JELLO_ROOT` environment variable's directory, an installation.
 
 Outside a project, `jelloc run file.jello` compiles the program somewhere out of the way, so it
 adds `file.jello`'s directory, and `jdll/` in it, to the search: libraries beside the source are

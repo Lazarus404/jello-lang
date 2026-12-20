@@ -143,6 +143,7 @@ Each is described in [Runtime traps](../08-errors/02-runtime-traps.md).
 | `JELLO_SCHEDULERS` | How many OS threads run the program's processes; `--schedulers` sets it. By default, one for each processor the program may use. |
 | `JELLO_JIT_DISABLE` | Any non-empty value turns the JIT off, as `--no-jit` does. |
 | `JELLO_JDLL_PATH` | Directories to look for native libraries in, separated by `:`, or `;` on Windows. |
+| `JELLO_ROOT` | An installation, whose `lib/` is the last place native libraries are looked for; the installer sets it. |
 
 ## Native libraries
 
@@ -157,7 +158,8 @@ order, and takes the first that opens:
 4. the current directory;
 5. each `JELLO_JDLL_PATH` directory, in order;
 6. the directory `jello` is in;
-7. `../lib` from there, where an installed VM keeps its libraries.
+7. `../lib` from there, where an installed VM keeps its libraries;
+8. `lib/` in `JELLO_ROOT`, the installation the installer names, when it is set.
 
 A file that is there but will not open, such as one built for another machine, is passed over.
 When none is found, the VM exits with status 1, naming the file and every directory it tried, or,
@@ -184,7 +186,8 @@ jello --boot --bundle -o dist/hello main.jlo
 - Without `-o`, the executable is written at the module's path less `.jlo`, plus `.exe` on
   Windows. With `-o`, it is written at exactly that path, whose directory must already exist.
 - An executable looks for native libraries as `jello` does, with its own directory in place of
-  the module's: `jdll/` beside itself first, then beside itself, and so on.
+  the module's: `jdll/` beside itself first, then beside itself, and so on. On a machine with
+  Jello installed, it finds the standard libraries in `JELLO_ROOT` last.
 - `--bundle` copies each native library the program uses, `std.jdll` among them, into `jdll/`
   beside the executable, so that the directory can be moved or shipped as it is.
 - The module is loaded first, which checks it and finds its libraries; a module that does not
