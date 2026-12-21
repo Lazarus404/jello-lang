@@ -40,6 +40,29 @@ let second: I32 = counter.step(3);
 Std.string(first) + " " + Std.string(second)
 ```
 
+### Methods in object literals
+
+A literal can hold methods, `name(params): R { ... }`, which are
+`name: method fn(params): R { ... }` written short. Such a function takes the Object it is called
+on as `this`, so the first parameter above, `self`, is no longer written. Inside it `this`, `method fn` and `super` work as in a
+prototype's method, and `super.m(args)` calls `m` of the `__proto__` of the literal itself, even
+when another Object delegates to the literal. The call still reads the field, so it needs a context
+that gives its result type.
+
+```jello
+// expect: 2 hash 7
+let Base = {
+  n: 0,
+  inc(): I32 { this.n = (this.n as I32) + 1; this.n as I32 },
+  name(): Bytes { "base" },
+};
+let Hashed = { __proto__: Base, name(): Bytes { let up: Bytes = super.name(); `hash ${up}` } };
+let o = { __proto__: Hashed, n: 1 };
+let step: I32 = o.inc();
+let label: Bytes = o.name();
+Bytes.join([Std.string(step), label.slice(0, 4), "7"], " ")
+```
+
 ## Prototype declarations
 
 `prototype Name { ... };` declares a prototype at the top level of a module. Its body is a list of
