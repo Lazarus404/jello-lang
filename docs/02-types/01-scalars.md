@@ -321,8 +321,8 @@ buffer.toString()
 ## Atoms
 
 An atom is an interned name, written `:name` with no space after the colon. Atoms are cheap to
-compare and are useful as tags and keys; two atoms are equal exactly when their names are. Their
-type is `Atom`.
+compare and are useful as tags and keys; two atoms are equal exactly when they are the same atom,
+which for `:name` and `Atom.intern("name")` means when their names are. Their type is `Atom`.
 
 ```jello
 // expect: true false ready [:ready, :done]
@@ -335,10 +335,25 @@ let named = Atom.intern("ready");
 |---|---|
 | `a == b`, `a != b` | Whether two atoms have the same name. Atoms have no ordering. |
 | `Atom.intern("name")` | The atom of a bytes literal's name; the argument must be a literal. |
+| `Atom.unique("name")` | An atom that only the code holding it can use; see below. |
 | `a.toString()` | The atom's name, as `Bytes`. |
 
 `Std.string` of an atom is its name alone, but inside an array, tuple or other value it is shown
 with its colon, so that it reads back as an atom.
+
+`Atom.unique("name")` makes an atom that is not `:name`, nor any other unique atom, whatever the
+name: the name is only what it is shown as. It is JavaScript's `Symbol("name")`, and `:name` is its
+`Symbol.for("name")`. Use it for a key that nobody else's code may clash with. Because the
+compiler makes it once, it can only initialise a top-level `let` or `const`; in a function, each
+call would get the same atom, which is an error (E0808). An exported one is the same atom in every
+module. Otherwise it is an atom: `keys`, `Std.string`, `copy` and spread treat it like any other.
+
+```jello
+// expect: 2 1 count
+let secret = Atom.unique("count");
+let held = { [secret]: 1, count: 2 };
+`${held.get<I32>(:count)} ${held.get<I32>(secret)} ${secret}`
+```
 
 ## Null
 

@@ -290,12 +290,14 @@ Std.string(two) + " " + Std.string(had) + " " + Std.string(gone) + " " + shown +
 | `Tuple.get(t, i: I32): Dynamic` | field `i`, as a `Dynamic`; an index out of range traps |
 | `Tuple.toString(t): Bytes`, `t.toString()` | `t` as `Std.string` prints it |
 | `Atom.intern(name): Atom` | the atom named by a Bytes literal, the same as `:name` |
+| `Atom.unique(name): Atom` | a new atom that is not `:name`, shown as `name`; initialises a top-level `let` |
 | `Atom.toString(a): Bytes`, `a.toString()` | the atom's name, without its colon |
 | `Enum.tag(e): I32`, `e.tag()` | an enum value's variant, by its index in the declaration |
 | `Enum.toString(e): Bytes`, `e.toString()` | the enum value as `Std.string` prints it |
 
-`Atom.intern` runs at compile time, so its argument must be a Bytes literal; anything else is an
-error (E0808). A program that declares a type named `Enum` hides the `Enum` namespace.
+`Atom.intern` and `Atom.unique` run at compile time, so their argument must be a Bytes literal;
+anything else is an error (E0808), as is `Atom.unique` anywhere but the initialiser of a top-level
+`let`. A program that declares a type named `Enum` hides the `Enum` namespace.
 
 ```jello
 // expect: 2 two (1, "two") hello 1 Shape.Square

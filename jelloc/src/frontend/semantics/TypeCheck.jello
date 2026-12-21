@@ -218,6 +218,8 @@ let _globals = Array.new<I32>(0);
  * diagnostics name it. A template's instance is checked outside any, since another module's
  * statements may be current. */
 let _bodyName = "";
+// Whether the top-level initialiser being checked is `Atom.unique(...)` itself.
+let _uniqueAtomHere = false;
 
 /** A generic function, checked once as a template and instantiated once per tuple of type
  * arguments. */
@@ -5034,9 +5036,22 @@ let checkInitializer = fn(value: AstExpr, ty: I32, name: Bytes): Tuple<I32, Bool
  * If the check fails, `recoverTopLevel` clears `_bodyName`. */
 export let checkGlobalInitializer = fn(value: AstExpr, ty: I32, name: Bytes): Tuple<I32, Bool> {
   _bodyName = name;
+  _uniqueAtomHere = match (value) {
+    Call(Member(Variable("Atom"), "unique"), _, _) => true,
+    _ => false,
+  };
   let result = checkInitializer(value, ty, name);
+  _uniqueAtomHere = false;
   _bodyName = "";
   result
+};
+
+/** Checks whether the `Atom.unique` being checked is a top-level `let`'s whole initialiser, and
+ * takes that permission, so that nothing else in the initialiser has it. */
+export let takeUniqueAtom = fn(): Bool {
+  let allowed = _uniqueAtomHere;
+  _uniqueAtomHere = false;
+  allowed
 };
 
 // Throws "duplicate local" if the innermost scope already has `name`.
@@ -6861,5 +6876,6 @@ export let recoverTopLevel = fn(error: Dynamic, syntax: Syntax): Bool {
   _barrier = "";
   _tries = 0;
   _bodyName = "";
+  _uniqueAtomHere = false;
   resetNarrowing()
 };

@@ -47,7 +47,7 @@ import {
   isBoundOrAhead, isMapType, joinArrays, linkedMember, mapTemplate, newBinding, objectValue, one,
   prototypeField,
   prototypeMethod, receiverMethodType, rejectAt, sealedMethod, spreadArray, spreadOperand,
-  syntaxChild, tupleFields, unsupportedHashKey, widened, withoutCallee,
+  syntaxChild, takeUniqueAtom, tupleFields, unsupportedHashKey, widened, withoutCallee,
 } from frontend.semantics.TypeCheck;
 import {
   E0008, E0103, E0300, E0301, E0400, E0402, E0412, E0500, E0501, E0600, E0601, E0800, E0801, E0805,
@@ -1065,8 +1065,8 @@ let _intrinsic = fn(qualified: Bytes): Bool {
   if (qualified.startsWith(object)) { return isObjectIntrinsic(after(object)); }
   if (qualified.startsWith(bytes)) { return _bytesArity(after(bytes)) > 0; }
   (_builtinIndex(qualified) >= 0) || match (qualified) {
-    "Array.join", "Tuple.len", "Tuple.get", "Tuple.toString", "Atom.intern", "Atom.toString",
-    "Enum.tag", "Enum.toString" => true,
+    "Array.join", "Tuple.len", "Tuple.get", "Tuple.toString", "Atom.intern", "Atom.unique",
+    "Atom.toString", "Enum.tag", "Enum.toString" => true,
     _ => false,
   }
 };
@@ -1390,6 +1390,23 @@ let _static = fn(
       match (args[0]) {
         Bytes(value) => namedKey(value),
         _ => { throw coded(E0808, "Atom.intern requires a compile-time bytes literal"); },
+      }
+    },
+    /* A unique atom is made once, when the program is compiled, so it can only be the initialiser
+     * of a top-level `let`. */
+    "Atom.unique" => {
+      checkArity(args, 1, qualified);
+
+      match (args[0]) {
+        Bytes(value) => {
+          if (!takeUniqueAtom()) {
+            throw coded(E0808, "Atom.unique can only be the whole initialiser of a top-level let,"
+              + " because the compiler makes its atom once; anywhere else, every run would get the"
+              + " same atom");
+          }
+          H.node(Op.Atom, H.TYPE_ATOM, H.uniqueBytesId(value), 0, [])
+        },
+        _ => { throw coded(E0808, "Atom.unique requires a compile-time bytes literal"); },
       }
     },
     "Std.string" => _string(args),

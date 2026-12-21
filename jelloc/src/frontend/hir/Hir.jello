@@ -387,6 +387,8 @@ let _nodes = Array.new<I32>(0);
 let _edges = Array.new<I32>(0);
 // The interned byte strings, by bytes ID; names, literals and paths.
 let _bytes = Array.new<Bytes>(0);
+// The bytes IDs made by `uniqueBytesId`, which the hash table over `_bytes` does not hold.
+let _uniqueBytes = Array.new<I32>(0);
 /** The open-addressing hash table over `_bytes`; each slot holds a bytes ID, or -1 if empty. It is
  * kept at most half full. */
 let _bytesSlots = Array.new<I32>(0);
@@ -856,6 +858,7 @@ let _growBytes = fn() {
   _bytesSlots = _emptySlots(capacity);
 
   for (i, interned in _bytes) {
+    if (_uniqueBytes.indexOf(i) >= 0) { continue; }
     let slot = _slot(_bytesHash(interned), capacity);
     while (_bytesSlots[slot] >= 0) { slot = (slot + 1) % capacity; }
     _bytesSlots[slot] = i;
@@ -888,6 +891,15 @@ export let bytesId = fn(value: Bytes): I32 {
   }
 
   _bytesSlots[slot]
+};
+
+/** Returns a bytes ID of `value` that no other ID shares, equal bytes included; the name of a
+ * unique
+ * atom, which has an atom table entry of its own. */
+export let uniqueBytesId = fn(value: Bytes): I32 {
+  _uniqueBytes.push(_bytes.len());
+  _bytes.push(value);
+  _bytes.len() - 1
 };
 
 // Returns the bytes ID of `value` without interning it, or -1 if it is not interned.
@@ -1841,6 +1853,7 @@ export let beginHir = fn(): Bool {
   _nodes = Array.new<I32>(0);
   _edges = Array.new<I32>(0);
   _bytes = Array.new<Bytes>(0);
+  _uniqueBytes = Array.new<I32>(0);
   _bytesSlots = _emptySlots(64);
   _kinds = Array.new<Kind>(0);
   _types = Array.new<I32>(0);

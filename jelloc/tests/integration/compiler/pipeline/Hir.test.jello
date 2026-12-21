@@ -145,6 +145,8 @@ let testInterning = fn(t: Test) {
   T.equal(t, ids[150], ids[299]);
   T.notEqual(t, ids[0], ids[150]);
   i = 0;
+  // A unique atom's name has an ID of its own, which the table keeps out of lookups as it grows.
+  let unique = H.uniqueBytesId("count");
 
   while (i < 500) {
     bytesId("n" + Std.string(i));
@@ -152,6 +154,10 @@ let testInterning = fn(t: Test) {
   }
   T.equal(t, bytesId("n42"), bytesId("n42"));
   T.equal(t, H.bytesOf(bytesId("n499")), "n499");
+  T.equal(t, H.bytesOf(unique), "count");
+  T.notEqual(t, bytesId("count"), unique);
+  T.notEqual(t, H.uniqueBytesId("count"), unique);
+  T.equal(t, H.findBytesId("count"), bytesId("count"));
   let e = declareEnum("Color");
   T.notEqual(t, declareEnum("Color"), e);
   T.equal(t, typeName(tu), "Tuple<I32, Bool>");

@@ -171,12 +171,12 @@ Some functions are built into the compiler. They are:
 | `Bytes` | `Bytes.new(length)`; `len()`, `get(i)` and `get_u8(i)`, `slice(start, length)`, `eq(other)`; and, of a buffer from `Bytes.new`, `set(i, byte)`, `set_u8(i, byte)` and `toString()` |
 | Tuple | `len()`, `toString()`; `Tuple.get(t, i)` |
 | Enum | `tag()` (the variant's position in its declaration), `toString()` |
-| `Atom` | `toString()`; `Atom.intern("literal")` |
+| `Atom` | `toString()`; `Atom.intern("literal")`, `Atom.unique("literal")` |
 | `Object` | `get<T>(key)`, `set(key, value)`, `exists(key)`, `remove(key)`, `clear()`, `copy()`, `keys()`, `toString()` |
 | Function | `bind(thisArg, args...)`, `callWith(thisArg, args...)`; see [Objects and prototypes](03-objects-and-prototypes.md#bind-and-callwith) |
 
-`Array.new`, `List.nil`, `List.cons`, `Bytes.new` and `Atom.intern` make a value rather than take
-one, so they have only the namespace form.
+`Array.new`, `List.nil`, `List.cons`, `Bytes.new`, `Atom.intern` and `Atom.unique` make a value
+rather than take one, so they have only the namespace form.
 
 ```jello
 // expect: 3 [1, 2] 1 Colour.Blue hi

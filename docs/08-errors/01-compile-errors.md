@@ -474,7 +474,9 @@ neither can a HashMap entry, which may be missing.
 
 ## E0808: a compile-time literal required
 
-Atom.intern takes a bytes literal, which the compiler interns.
+Atom.intern and Atom.unique take a bytes literal, which the compiler makes an
+atom of. Atom.unique makes its atom once, so it only initialises a top-level
+let.
 
 ## E0809: an invalid regexp
 
