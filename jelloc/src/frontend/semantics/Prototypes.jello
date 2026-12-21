@@ -21,18 +21,23 @@ import frontend.hir.Hir as H;
 import { Op } from frontend.hir.Hir;
 import { expressionOf } from frontend.semantics.Derived;
 import { storable, toDynamic } from frontend.semantics.Values;
-import { callField, namedKey, readObject, storeField, writeField } from frontend.semantics.Objects;
+import {
+  callField, copyFields, namedKey, readObject, readTyped, storeField, writeField,
+} from frontend.semantics.Objects;
 import { scopedType } from frontend.semantics.ModuleScope;
-import { E0302, E0402, E0805, coded } from support.Codes;
+import { E0302, E0304, E0402, E0805, coded } from support.Codes;
 import { internalError } from support.Internal;
 import {
   buildInstances, checkGenericMethod, checkGenericMethodCall, checkGenericPrototype,
   checkMethodBounds, checkMethodCall, checkOperand, checkPresent, checkTypeArgs, declaredArgs,
-  delegates, enterSyntax, fieldMismatch, findMethod, hasGenericMethod, hasInitField, hideValue,
+  declaredAfter, delegates, enterSyntax, fieldMismatch, findMethod, hasGenericMethod, hasInitField,
+  hideValue,
   linkedMember, methodValue, noteMethodCall, objectValue, prototypeField, prototypeGlobal,
   prototypeNamed, prototypeParent, prototypeValue, receiverMethodType, rejectAt, requireThis,
   resolveInstanceReads, sealedPrototype, syntaxChild, widened,
 } from frontend.semantics.TypeCheck;
+import type { Member } from frontend.semantics.TypeCheck;
+import { prototypeMembers } from frontend.semantics.TypeCheck;
 
 /** Returns a call of the method value `callee` on `first`, its `this`, with the checked `values`,
  * widened to the method's parameters. */
@@ -188,6 +193,41 @@ let _methodField = fn(ty: I32, name: Bytes, field: Bytes, f: I32, generic: Bool)
   null
 };
 
+/** Appends the copy of the Object `value`, mixin number `f`, into `target`, the prototype's
+ * Object; its own fields and functions, which later mixins and the prototype's own entries
+ * replace. An instance of a prototype is one too, but a prototype named is copied in as its own
+ * methods and fields, not merged (`prototypeMembers`).
+ * @throws a located error if it is not an Object */
+let _mixin = fn(statements: Array<I32>, target: I32, value: AstExpr, f: I32) {
+  let checked = objectValue(checkPresent(value, f));
+  let ty = H.typeOf(checked);
+
+  if (ty != H.TYPE_OBJECT) {
+    enterSyntax(syntaxChild(f));
+    throw coded(E0805, `a mixin is an Object or a prototype, not ${H.typeName(ty)}`);
+  }
+  copyFields(statements, target, hideValue(statements, "mixin", checked));
+};
+
+/** Returns the write of the field `m` of a mixin prototype, which the prototype `ty` has as its
+ * own, entry `at`: the value is read from the mixin's own Object, where its declaration set it,
+ * so that the prototype's syntax holds only what is written there. */
+let _copiedField = fn(object: I32, ty: I32, m: Member, at: I32): I32 {
+  let outer = enterSyntax(syntaxChild(at));
+  let field = m.field.name;
+
+  if (declaredAfter(m.source, ty)) {
+    let (mixin, target) = (H.typeName(m.source), H.typeName(ty));
+    throw coded(E0304, `${field} is read from ${mixin} when ${target} is declared, but ${mixin} is`
+      + " declared after it; declare the mixin first");
+  }
+  let declared = prototypeField(ty, field);
+  let mixin = prototypeValue(m.source);
+  let read = readTyped(mixin, namedKey(field), declared < 0 ? H.TYPE_DYNAMIC : declared);
+  enterSyntax(outer);
+  writeField(H.local(object, ty), field, storable(read))
+};
+
 /** Returns the `Declare` of the global of the prototype type `ty`, `prototype name { fields }`,
  * at its syntax; each field's value is its child. Its fields and methods are set, in order, on a
  * new Object, which initialises the global. A generic method is no field of it; it is checked
@@ -198,7 +238,19 @@ let _prototypeObject = fn(ty: I32, name: Bytes, fields: Array<PrototypeField>): 
   let object = hideValue(statements, "prototype", H.opNode(Op.ObjectNew, ty, []));
   let names = Array.new<Bytes>(0);
 
-  for (f, { name: field, typeParams, value } in fields) {
+  /* The Objects that mixins name go first, in order, so that a later one wins, and what the
+   * prototype declares, its own or a mixin prototype's, wins over them. */
+  for (f, { name: field, value } in fields) {
+    if ((field == "...") && (prototypeNamed(value) < 0)) {
+      _mixin(statements, H.local(object, ty), value, f);
+    }
+  }
+
+  for (m in prototypeMembers(ty)) {
+    let { name: field, typeParams, value } = m.field;
+    // An error in what a mixin prototype brought in is located at the entry that named it.
+    let f = m.via >= 0 ? m.via : m.index;
+
     if (names.indexOf(field) >= 0) {
       enterSyntax(syntaxChild(f));
       throw coded(E0302, `${name} declares ${field} twice`);
@@ -212,10 +264,11 @@ let _prototypeObject = fn(ty: I32, name: Bytes, fields: Array<PrototypeField>): 
     }
 
     let stored = match (value) {
-      Function(_, _, body, true) => {
+      Function(_, _, _, true) => {
         _methodField(ty, name, field, f, false);
-        _writeMethod(H.local(object, ty), ty, field, methodValue(ty, field, f, body))
+        _writeMethod(H.local(object, ty), ty, field, methodValue(ty, m, f))
       },
+      _ when (m.via >= 0) => _copiedField(object, ty, m, f),
       _ => {
         // A linked typedef declares the prototype's fields, and their types.
         let outer = enterSyntax(syntaxChild(f));

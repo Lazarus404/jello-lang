@@ -34,7 +34,7 @@ import { Kind, Op } from frontend.hir.Hir;
 import {
   beginDoubt, beginTouch, doubt, endDoubt, endTouch, failureCount, instanceNeed, keepNote,
   needInstance, noteFailure, poison, poisonLocal, recordFailure, resetFailures, touch,
-  touchLocal, touched,
+  touchLocal, touched, warn,
 } from frontend.semantics.Failures;
 import type { Need } from frontend.semantics.Failures;
 import { internalError } from support.Internal;
@@ -55,7 +55,7 @@ import {
   E0007, E0102, E0103, E0107, E0108, E0109, E0110, E0213, E0300, E0301, E0302, E0303, E0304,
   E0305, E0306, E0307, E0308, E0400, E0401, E0402, E0403, E0404, E0408, E0409, E0410, E0411,
   E0413, E0500, E0501, E0600, E0601, E0602, E0603, E0604, E0605, E0701, E0705, E0800,
-  E0809, E0804, E0900, E0901, E1000, E1001, coded,
+  E0809, E0804, E0805, E0900, E0901, E1000, E1001, coded,
 } from support.Codes;
 
 load { f64_low_bits, f64_high_bits, f32_bits, f16_bits, regexp_check } from std;
@@ -336,6 +336,41 @@ typedef PrototypeInfo = {
 };
 // Parallel to `_prototypes`; the prototypes.
 let _prototypeInfos = Array.new<PrototypeInfo>(0);
+
+/** A member of a prototype's body: an entry it declares, or one that a mixin prototype brings
+ * in, which the prototype then has as its own. */
+export typedef Member = {
+  let field: PrototypeField;
+  // The syntax of the statement that declares it, whose children are its entries' values.
+  let owner: Syntax;
+  // Its place among the entries of that statement.
+  let index: I32;
+  // The module that declares it, in whose scope its names are.
+  let module: I32;
+  // The prototype type that declares it.
+  let source: I32;
+  /** The place, among the entries of the prototype that takes it, of the `...Name;` that brought
+   * it, or -1 for an entry the prototype declares itself. */
+  let via: I32;
+  // The mixin prototype that `via` names, or -1.
+  let mixin: I32;
+};
+
+// A prototype's declaration, kept for the prototypes that take it as a mixin.
+typedef Source = {
+  let ty: I32;
+  let module: I32;
+  let fields: Array<PrototypeField>;
+  // The syntax of its statement.
+  let syntax: Syntax;
+};
+// Every prototype declared so far, in every module.
+let _sources = Array.new<Source>(0);
+// The prototype types whose members `prototypeMembers` has worked out, and the members.
+let _memberTypes = Array.new<I32>(0);
+let _memberLists = Array.new<Array<Member>>(0);
+// The members that mixin prototypes brought into the prototypes whose methods are direct functions.
+let _borrowed = Array.new<Member>(0);
 // The prototype types whose `init` is a field that holds a value rather than a method.
 let _initFields = Array.new<I32>(0);
 
@@ -391,6 +426,9 @@ let _openReads = Array.new<OpenRead>(0);
 /** By direct function of the module being checked, as `_directStatements`, the field of the
  * prototype it is the method of, or -1 for a `let`. */
 let _directFields = Array.new<I32>(0);
+/** By direct function of the module being checked, as `_directStatements`, its place in
+ * `_borrowed` when a mixin prototype brought it in, or -1. */
+let _directBorrowed = Array.new<I32>(0);
 /** The lowest frame depth a capture may reach. A local template's body captures no local of the
  * functions around it, though closures inside it may capture its own locals. */
 let _captureFloor = 0;
@@ -4406,6 +4444,186 @@ let _assignedFunctions = fn(statements: Array<Stmt>): Array<Bytes> {
   assigned
 };
 
+// Returns the place of the prototype type `ty` in `_sources`, or -1.
+let _sourceOf = fn(ty: I32): I32 {
+  let i = 0;
+  while ((i < _sources.len()) && (_sources[i].ty != ty)) { i++; }
+  i < _sources.len() ? i : -1
+};
+
+// Rejects the mixin entry `entry` of `target`, with `message`.
+let _rejectMixin = fn(target: Source, entry: I32, message: Bytes) {
+  enterSyntax(target.syntax.children[entry]);
+  throw coded(E0805, message);
+};
+
+/** Returns `all` without the members that another replaces: a mixin's is replaced by an entry the
+ * prototype declares itself, wherever it is, and by a later mixin's of the name. Two mixins that
+ * declare one name, other than one that both bring, are warned of.
+ * @param target  the prototype that takes them */
+let _withoutReplaced = fn(target: Source, all: Array<Member>): Array<Member> {
+  let kept = Array.new<Member>(0);
+
+  for (i, member in all) {
+    let name = member.field.name;
+    let replaced = false;
+
+    if (member.via >= 0) {
+      // An entry the prototype declares itself replaces it, so no mixin's clash with it matters.
+      for (other in all) {
+        if ((other.via < 0) && (other.field.name == name)) { replaced = true; }
+      }
+
+      for (j, other in all) {
+        if (replaced || (j <= i) || (other.field.name != name)) { continue; }
+        replaced = true;
+
+        if ((other.source != member.source) || (other.index != member.index)) {
+          let both = `${H.typeName(member.mixin)} and ${H.typeName(other.mixin)}`;
+          warn(_spanOf(target.syntax.children[other.via]),
+            `${name} is declared by the mixins ${both}; the latter's is used`);
+        }
+      }
+    }
+    if (!replaced) { kept.push(member); }
+  }
+  kept
+};
+
+/** Returns the members of the prototype type `declaring`, worked out once: its own entries and
+ * those of the prototypes it takes as mixins, `...Name;`, each mixin's already worked out, so that
+ * what a mixin declares itself still replaces what its own mixins bring.
+ * @param stack  the prototypes being worked out, to find one that mixes itself in
+ * @throws a located error for a mixin that is generic, mixes itself in, has a generic method, or
+ *   mixes in an Object */
+let _membersOf = fn(declaring: I32, stack: Array<I32>): Array<Member> {
+  let at = _memberTypes.indexOf(declaring);
+  if (at >= 0) { return _memberLists[at]; }
+  let target = _sources[_sourceOf(declaring)];
+  let all = Array.new<Member>(0);
+
+  for (i, field in target.fields) {
+    if (field.name != "...") {
+      all.push({
+        field, owner: target.syntax, index: i, module: target.module, source: target.ty, via: -1,
+        mixin: -1
+      });
+      continue;
+    }
+    let outer = useModuleScope(target.module);
+    let named = prototypeNamed(field.value);
+    useModuleScope(outer);
+
+    // Any other mixin is an Object, which `frontend.semantics.Prototypes` merges when it runs.
+    if (named < 0) { continue; }
+    if (_sourceOf(named) < 0) { internalError("a prototype's declaration is unknown"); }
+
+    if (H.isTemplateEnum(named)) {
+      _rejectMixin(target, i, `${H.typeName(named)} is generic, so it cannot be a mixin`);
+    }
+
+    if (stack.indexOf(named) >= 0) {
+      _rejectMixin(target, i, `${H.typeName(named)} mixes itself in`);
+    }
+
+    // A mixin prototype cannot pass on an Object it merges, which no member stands for.
+    let mixin = _sources[_sourceOf(named)];
+    let scope = useModuleScope(mixin.module);
+    let mergesObject = false;
+
+    for (entry in mixin.fields) {
+      if ((entry.name == "...") && (prototypeNamed(entry.value) < 0)) { mergesObject = true; }
+    }
+    useModuleScope(scope);
+
+    if (mergesObject) {
+      _rejectMixin(target, i, `${H.typeName(named)} mixes in an Object, which a mixin prototype`
+        + " cannot pass on");
+    }
+    stack.push(named);
+    let members = _membersOf(named, stack);
+    stack.pop();
+
+    for (m in members) {
+      // A mixin's `__proto__` lets its own `super` calls check; the prototype keeps its own.
+      if (m.field.name == "__proto__") { continue; }
+
+      if (m.field.typeParams.len() != 0) {
+        _rejectMixin(target, i, `${m.field.name} is a generic method, which cannot be mixed in`);
+      }
+      let { field, owner, index, module, source } = m;
+      all.push({ field, owner, index, module, source, via: i, mixin: named });
+    }
+  }
+  let kept = _withoutReplaced(target, all);
+  _memberTypes.push(declaring);
+  _memberLists.push(kept);
+  kept
+};
+
+/** Checks whether the prototype type `source` is declared after the prototype type `ty`, so that
+ * its Object does not exist yet when the declaration of `ty` runs. */
+export let declaredAfter = fn(source: I32, ty: I32): Bool {
+  _sourceOf(source) > _sourceOf(_prototypeOf(ty))
+};
+
+/** Returns the members of the prototype type `ty`, an instance of a generic one included: its own
+ * entries and those of the prototypes it takes as mixins, `...Name;`, in order, a later mixin's
+ * replacing an earlier one's and its own replacing every mixin's.
+ * @throws a located error as `_membersOf` does */
+export let prototypeMembers = fn(ty: I32): Array<Member> {
+  let declaring = _prototypeOf(ty);
+  _membersOf(declaring, [declaring])
+};
+
+/** Declares the method `m` of the prototype `name`, of type `ty`, as a function whose first
+ * parameter is `this`; a mixin's signature is read in the scope of its own module.
+ * @return its function index */
+let _addMethod = fn(name: Bytes, m: Member, ty: I32): I32 {
+  let scope = useModuleScope(m.module);
+  let failure: ?Bytes = null;
+  let index = -1;
+
+  match (m.field.value) {
+    Function(params, result, _, _) => {
+      try {
+        index = _addFunction(
+          `${name}.${m.field.name}`, params, result, -1, m.owner.children[m.index], ty
+        );
+      } catch (e) { failure = Std.string(e); }
+    },
+    _ => internalError("a method expected"),
+  };
+  useModuleScope(scope);
+  if (failure != null) { throw failure; }
+  index
+};
+
+/** Checks the body of function `index`, the method `m`, in isolation (`_checkIsolated`), in the
+ * scope of the module that declares it.
+ * @param name  the top-level binding it is in, or ""
+ * @param names  the type parameters in scope
+ * @param types  the types they stand for
+ * @param template  whether it checks a template's body */
+let _checkMember = fn(
+  index: I32, m: Member, name: Bytes, names: Array<Bytes>, types: Array<I32>, template: Bool
+) {
+  let scope = useModuleScope(m.module);
+  let failure: ?Bytes = null;
+
+  match (m.field.value) {
+    Function(_, _, body, _) => {
+      try {
+        let syntax = m.owner.children[m.index];
+        _checkIsolated(index, body, syntax, name, names, types, template, _NO_TYPES);
+      } catch (e) { failure = Std.string(e); }
+    },
+    _ => internalError("a method expected"),
+  };
+  useModuleScope(scope);
+  if (failure != null) { throw failure; }
+};
+
 /** Declares the prototype `name`, of type `ty`, at statement `statement`; its global, and its
  * methods, as direct functions whose first parameter is `this`, of type `ty`. The prototype's
  * syntax is current, and each field's value is its child. A generic prototype has no global; its
@@ -4431,21 +4649,30 @@ let _declarePrototype = fn(statement: I32, name: Bytes, ty: I32, fields: Array<P
   let failure: ?Bytes = null;
 
   try {
-    for (f, member in fields) {
-      match (member) {
+    for (m in prototypeMembers(ty)) {
+      let f = m.via >= 0 ? m.via : m.index;
+
+      match (m.field) {
         { name: field, typeParams: own, bounds, value } when (own.len() != 0) => {
           let declared = _declaredBounds(name, typeParams, bounds, f);
           _declareGenericMethod(ty, name, field, own, declared, value, syntaxChild(f));
         },
-        { name: field, bounds, value: Function(params, result, _, true) } => {
+        { name: field, bounds, value: Function(_, _, _, true) } => {
           let declared = _declaredBounds(name, typeParams, bounds, f);
-          let index = _addFunction(`${name}.${field}`, params, result, -1, syntaxChild(f), ty);
+          let index = _addMethod(name, m, ty);
           while (_methodBounds.len() <= index) { _methodBounds.push(Array.new<MethodBound>(0)); }
           _methodBounds[index] = declared;
           _functions[index].dropped = generic;
           _prototypeMethods.push({ function: index, field });
           _directStatements.push(statement);
           _directFields.push(f);
+
+          if (m.via >= 0) {
+            _borrowed.push(m);
+            _directBorrowed.push(_borrowed.len() - 1);
+          } else {
+            _directBorrowed.push(-1);
+          }
         },
         { name: "__proto__", value } => {
           let other = match (value) { Variable(proto) => scopedType(proto), _ => -1 };
@@ -4625,7 +4852,18 @@ export let declareFunctions = fn(statements: Array<Stmt>): I32 {
   _directStatements = Array.new<I32>(0);
   _firstDirect = first;
   _directFields = Array.new<I32>(0);
+  _directBorrowed = Array.new<I32>(0);
   _globals = Array.new<I32>(0);
+
+  for (i, statement in statements) {
+    if (let Prototype(_, name, _, fields) = statement) {
+      let ty = scopedType(name);
+
+      if (H.isPrototype(ty)) {
+        _sources.push({ ty, module: currentModule(), fields, syntax: _moduleSyntax.children[i] });
+      }
+    }
+  }
 
   for (i, statement in statements) {
     let outer = enterSyntax(syntaxChild(i));
@@ -4648,6 +4886,7 @@ export let declareFunctions = fn(statements: Array<Stmt>): I32 {
     if (direct) {
       _directStatements.push(i);
       _directFields.push(-1);
+      _directBorrowed.push(-1);
     }
     _globals.push(-1);
     enterSyntax(outer);
@@ -5986,14 +6225,20 @@ export let checkDirect = fn(index: I32): Bool {
         // A generic prototype's method is a template's body, which sees its type parameters.
         let field = _directFields[index - _firstDirect];
         let params = H.enumParams(_functions[index].methodKind);
+        let borrowed = _directBorrowed[index - _firstDirect];
 
-        match (fields[field]) {
-          { value: Function(_, _, body, _) } => {
-            let syntax = _moduleSyntax.children[statement].children[field];
-            let names = paramNames(params);
-            _checkIsolated(index, body, syntax, name, names, params, params.len() > 0, _NO_TYPES)
-          },
-          _ => internalError("a method expected"),
+        if (borrowed >= 0) {
+          let names = paramNames(params);
+          _checkMember(index, _borrowed[borrowed], name, names, params, params.len() > 0)
+        } else {
+          match (fields[field]) {
+            { value: Function(_, _, body, _) } => {
+              let syntax = _moduleSyntax.children[statement].children[field];
+              let names = paramNames(params);
+              _checkIsolated(index, body, syntax, name, names, params, params.len() > 0, _NO_TYPES)
+            },
+            _ => internalError("a method expected"),
+          }
         }
       },
       _ => internalError("a direct function expected"),
@@ -6203,11 +6448,12 @@ export let checkGenericPrototype = fn(ty: I32, check: () -> I32): I32 {
   placeholder
 };
 
-/** Returns the value of the method `name` that the prototype type `ty` declares as its field
- * `f`, with the body `body`, the prototype's syntax current; its function, checked first. An
+/** Returns the value of the method `m` of the prototype type `ty`, which `ty`'s entry `f` stands
+ * for, the prototype's syntax current; its function, checked first. An
  * instance of a generic prototype has a function of its own, checked with its type arguments
  * (`buildInstances`). */
-export let methodValue = fn(ty: I32, name: Bytes, f: I32, body: AstBlock): I32 {
+export let methodValue = fn(ty: I32, m: Member, f: I32): I32 {
+  let name = m.field.name;
   let found = ownMethod(ty, name);
 
   /* Generic prototype methods are checked with each concrete instance, not
@@ -6234,7 +6480,7 @@ export let methodValue = fn(ty: I32, name: Bytes, f: I32, body: AstBlock): I32 {
       _defineUnmet(index, unmet);
     } else {
       let previous = _raiseBounds(_methodBounds[found]);
-      _checkIsolated(index, body, _syntax, "", _envNames, _envTypes, false, _NO_TYPES);
+      _checkMember(index, m, "", _envNames, _envTypes, false);
       _restoreBounds(_methodBounds[found], previous);
     }
   }
@@ -6437,6 +6683,10 @@ export let beginCheck = fn(): Bool {
   _methods = Array.new<I32>(0);
   _prototypes = Array.new<I32>(0);
   _prototypeInfos = Array.new<PrototypeInfo>(0);
+  _sources = Array.new<Source>(0);
+  _memberTypes = Array.new<I32>(0);
+  _memberLists = Array.new<Array<Member>>(0);
+  _borrowed = Array.new<Member>(0);
   _initFields = Array.new<I32>(0);
   _generics = Array.new<I32>(0);
   _genericPrototypes = Array.new<Generic>(0);

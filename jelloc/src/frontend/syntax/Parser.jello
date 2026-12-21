@@ -2443,7 +2443,8 @@ let _loopTail = fn(tail: Expr): Stmt {
 /** Parses a declaration or a statement that starts with a keyword, without marking it:
  *
  *   [export] let|const pattern [<T, ...>] [: Type] = value;
- *   [export] prototype Name [<T, ...>] { name: value; name(params) [where T: Eq] [: R] { ... }; ... };
+ *   [export] prototype Name [<T, ...>]
+ *     { ...mixin; name: value; name(params) [where T: Eq] [: R] { ... }; ... };
  *   [export] typedef Name [<T, ...>] = Type | { let f: Type; ... } | bytes-layout { ... };
  *   [export] enum Name [<T, ...>] { Ctor; Ctor(field: Type, ...); ... } [;]
  *   [export] macro name(a, ...) { statements } [;]
@@ -2493,6 +2494,16 @@ let _parseStmtInner = fn(): Stmt {
       let fields = Array.new<PrototypeField>(0);
 
       while (peek() != Token.RBrace) {
+        if (peek() == Token.DotDotDot) {
+          // `...mixin;` is a field named `...`, which no name can be, holding the mixin.
+          next();
+          fields.push({
+            name: "...", typeParams: Array.new<TypeParam>(0), bounds: Array.new<TypeParam>(0),
+            value: _parseExpr(0)
+          });
+          expect(Token.Semicolon);
+          continue;
+        }
         let field = _ident();
 
         let typeParams = _typeParams();

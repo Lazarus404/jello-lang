@@ -1,0 +1,44 @@
+// expect: ok
+// `...Name;` of a prototype declared earlier in the file, with no type parameters, copies its
+// fields and methods into this prototype, so they are its own: typed for it, and sealed with it.
+prototype HasHash {
+  fee: 6;
+  hash(): Bytes { Std.string(this.index) + "|" + Std.string(this.prev) };
+  feeOf(n: I32): I32 { (this.fee as I32) * n };
+};
+prototype HasValidation {
+  validate(): Bool { (this.index as I32) > 0 };
+};
+// A mixin may itself take mixins.
+prototype Both { ...HasHash; ...HasValidation; };
+
+prototype Block {
+  ...Both;
+  init(i: I32) { this.index = i; this.prev = "0"; };
+  describe(): Bytes { this.hash() + (this.validate() ? "!" : "?") };
+};
+let block = new Block(1);
+System.assert(block.hash() == "1|0");
+System.assert(block.validate());
+System.assert(block.feeOf(2) == 12);
+System.assert(block.describe() == "1|0!");
+
+// A generic prototype takes them too.
+prototype Box<T> { ...HasValidation; init(v: T) { this.index = 3; }; };
+System.assert(new Box<I32>(1).validate());
+
+// A mixin may be declared after the prototype that takes it, or in another module; and a mixin's
+// `__proto__` only lets its own `super` calls check, while the prototype keeps its delegation.
+prototype Base { name(): Bytes { "base" }; };
+prototype Greeter { __proto__: Base; hello(): Bytes { "hi " + super.name() }; };
+prototype Own { name(): Bytes { "own" }; };
+prototype Person { __proto__: Own; ...Greeter; ...Later; };
+prototype Later { shout(): Bytes { let hello: Bytes = this.hello(); hello + "!" }; };
+System.assert(new Person().shout() == "hi own!");
+
+// A linked prototype's shape is closed, and the mixin's methods are checked against it.
+prototype HasFee { fee: 6; feeOf(n: I32): I32 { (this.fee as I32) * n }; };
+typedef Fixed = { let fee: I32; };
+prototype Fixed { ...HasFee; };
+System.assert(new Fixed().feeOf(2) == 12);
+"ok"

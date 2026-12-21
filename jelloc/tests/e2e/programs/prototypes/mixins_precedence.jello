@@ -1,0 +1,28 @@
+// expect: ok
+// warning: 13:6: pick is declared by the mixins Early and Late; the latter's is used
+// warning: 21:64: pick is declared by the mixins Early and Late; the latter's is used
+// warning: 25:35: tag is declared by the mixins Composed and Early; the latter's is used
+// warning: 25:35: pick is declared by the mixins Composed and Early; the latter's is used
+// What a prototype declares replaces what its mixins do, wherever it is written, and a later
+// mixin replaces an earlier one; two mixins that declare one name are warned of.
+prototype Early { tag(): Bytes { "early" }; pick(): Bytes { "early" }; };
+prototype Late { pick(): Bytes { "late" }; };
+prototype Block {
+  ...Early;
+  tag(): Bytes { "own" };
+  ...Late;
+};
+let block = new Block();
+System.assert(block.tag() == "own");
+System.assert(block.pick() == "late");
+
+// A mixin that takes mixins brings what it has once its own replace, so what it declares itself
+// still wins over its mixins, and only a clash between this prototype's own mixins is warned of.
+prototype Composed { tag(): Bytes { "composed" }; ...Early; ...Late; };
+prototype Outer { ...Composed; };
+System.assert(new Outer().tag() == "composed");
+System.assert(new Outer().pick() == "late");
+prototype Again { ...Composed; ...Early; };
+System.assert(new Again().tag() == "early");
+System.assert(new Again().pick() == "early");
+"ok"

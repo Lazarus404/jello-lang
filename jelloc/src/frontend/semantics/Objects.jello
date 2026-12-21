@@ -132,9 +132,9 @@ export let assignObject = fn(object: I32, key: I32, op: AssignOp, value: AstExpr
   _store(object, key, value, 1)
 };
 
-/** Builds the statements of a loop that copies every field of the Object `source` to `target`,
- * both hidden constants, and appends them to `statements`. */
-let _copyFields = fn(statements: Array<I32>, target: I32, source: I32) {
+/** Builds the statements of a loop that copies every own field of the Object `source`, a hidden
+ * constant, to the Object `target`, and appends them to `statements`. */
+export let copyFields = fn(statements: Array<I32>, target: I32, source: I32) {
   let keysType = H.arrayType(H.TYPE_ATOM);
   let listed = H.opNode(Op.ObjectKeys, keysType, [_object(source)]);
   let keys = hideValue(statements, "keys", listed);
@@ -145,7 +145,7 @@ let _copyFields = fn(statements: Array<I32>, target: I32, source: I32) {
     let at = H.local(loop.index, H.TYPE_I32);
     H.opNode(Op.ArrayGet, H.TYPE_ATOM, [H.local(keys, keysType), at])
   };
-  let copy = _write(_object(target), key(), readObject(_object(source), key(), H.TYPE_DYNAMIC));
+  let copy = _write(target, key(), readObject(_object(source), key(), H.TYPE_DYNAMIC));
   statements.push(steppedWhile(loop.more, [expressionOf(copy)], [loop.next]));
   null
 };
@@ -216,7 +216,8 @@ export let checkObject = fn(entries: Array<ObjectEntry>): I32 {
         at += 2;
       },
       Spread(value) => {
-        _copyFields(statements, object, hideValue(statements, "spread", _spread(value, at)));
+        let source = hideValue(statements, "spread", _spread(value, at));
+        copyFields(statements, _object(object), source);
         at++;
       },
     };

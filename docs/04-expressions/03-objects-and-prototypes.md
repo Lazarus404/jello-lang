@@ -44,10 +44,10 @@ Std.string(first) + " " + Std.string(second)
 
 A literal can hold methods, `name(params): R { ... }`, which are
 `name: method fn(params): R { ... }` written short. Such a function takes the Object it is called
-on as `this`, so the first parameter above, `self`, is no longer written. Inside it `this`, `method fn` and `super` work as in a
-prototype's method, and `super.m(args)` calls `m` of the `__proto__` of the literal itself, even
-when another Object delegates to the literal. The call still reads the field, so it needs a context
-that gives its result type.
+on as `this`, so the first parameter above, `self`, is no longer written. Inside it `this`,
+`method fn` and `super` work as in a prototype's method, and `super.m(args)` calls `m` of the
+`__proto__` of the literal itself, even when another Object delegates to the literal. The call
+still reads the field, so it needs a context that gives its result type.
 
 ```jello
 // expect: 2 hash 7
@@ -237,6 +237,72 @@ prototype Block { init(i: I32) { this.index = i; this.prev = "0"; }; };
 Block.merge(HasHash([:index, :prev]));
 let hash: Bytes = new Block(1).hash();
 Bytes.join([Tx.validate("a@b.com"), Std.string(Tx.feeOf(2)), hash], " ")
+```
+
+### Mixins
+
+A `...mixin;` entry in a prototype body copies the own fields and functions of an Object into the
+prototype when its declaration runs. Mixins apply in order, so a later one replaces an earlier one,
+and the prototype's own entries replace every mixin, wherever they are written. A mixin is any
+Object expression, typically a function's result, so it can take arguments. Its functions are
+called dynamically, as the functions of any Object are, and take the receiver as their first
+argument. A linked prototype's shape is closed, so call a mixin's function through `as Object`.
+
+A prototype can be a mixin too, when it has no type parameters. `...Name;` then copies its fields
+and methods into the prototype as if they were written there, so they are typed for it, called
+directly and sealed with it, and a mixin may take mixins of its own. The mixin may be declared
+anywhere in the module, or be imported. Each method is checked again for the new prototype, in the
+scope of the module that declares it, so an error in one is located at the method and names the
+new prototype, and a linked prototype's closed shape applies to it. `super` in such a method calls
+the new prototype's `__proto__`; a mixin that uses `super` declares a `__proto__` of its own so
+that it checks alone, and that one is not copied.
+
+What the prototype declares itself replaces what a mixin prototype brings, wherever it is written,
+and a later mixin replaces an earlier one; two mixins that declare one name give a warning. A
+mixin that takes mixins brings what it has once its own entries have replaced theirs. These
+replace what a mixin Object merged, which a mixin prototype's fields and methods are written after.
+The fields of a mixin prototype are read from its Object when the new prototype is declared, so
+a mixin that has them is declared before the prototype that takes it. A generic prototype, and one
+that mixes in an Object, cannot be a mixin.
+
+```jello
+// expect: 1|0 valid own
+let HasHash = fn(keys: Array<Atom>): Object {
+  let show = fn(self: Object): Bytes {
+    keys.map(fn(k: Atom): Bytes { Std.string(self[k]) }).join("|")
+  };
+  { hash: show, tag: fn(self: Object): Bytes { "hash" } }
+};
+let HasValidation = fn(): Object { { tag: fn(self: Object): Bytes { "valid" } } };
+prototype Block {
+  ...HasHash([:index, :prev]);
+  ...HasValidation();
+  init(i: I32) { this.index = i; this.prev = "0"; };
+  tag2(): Bytes { "own" };
+};
+let block = new Block(1);
+let hash: Bytes = block.hash();
+let tag: Bytes = block.tag();
+let own: Bytes = block.tag2();
+Bytes.join([hash, tag, own], " ")
+```
+
+```jello
+// expect: 1|0! 12
+prototype HasHash {
+  fee: 6;
+  hash(): Bytes { Std.string(this.index) + "|" + Std.string(this.prev) };
+  feeOf(n: I32): I32 { (this.fee as I32) * n };
+};
+prototype HasValidation { validate(): Bool { (this.index as I32) > 0 }; };
+prototype Block {
+  ...HasHash;
+  ...HasValidation;
+  init(i: I32) { this.index = i; this.prev = "0"; };
+};
+let block = new Block(1);
+let mark = block.validate() ? "!" : "?";
+Std.string(block.hash()) + mark + " " + Std.string(block.feeOf(2))
 ```
 
 ## Delegation and super

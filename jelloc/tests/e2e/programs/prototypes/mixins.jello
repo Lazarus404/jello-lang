@@ -1,0 +1,43 @@
+// expect: ok
+// `...mixin;` in a prototype body merges an Object when the declaration runs: mixins in order, so
+// a later one wins, and then the prototype's own entries, which win over every mixin.
+let HasHash = fn(keys: Array<Atom>): Object {
+  let show = fn(self: Object): Bytes {
+    keys.map(fn(k: Atom): Bytes { Std.string(self[k]) }).join("|")
+  };
+  { hash: show, tag: fn(self: Object): Bytes { "hash" } }
+};
+let HasValidation = fn(): Object {
+  { validate: fn(self: Object): Bool { true }, tag: fn(self: Object): Bytes { "valid" } }
+};
+
+prototype Block {
+  ...HasHash([:index, :prev]);
+  ...HasValidation();
+  init(i: I32) { this.index = i; this.prev = "0"; };
+  own(): Bytes { "own" };
+};
+let block = new Block(1);
+let hash: Bytes = block.hash();
+let valid: Bool = block.validate();
+let tag: Bytes = block.tag();
+System.assert(hash == "1|0");
+System.assert(valid);
+System.assert(tag == "valid");
+
+prototype Own { ...HasHash([:x]); hash(): Bytes { "mine" }; };
+let mine: Bytes = new Own().hash();
+System.assert(mine == "mine");
+
+// A generic prototype takes mixins too, and a linked one's closed shape is reached as an Object.
+prototype Box<T> { ...HasValidation(); init(v: T) { this.v = v; }; };
+let boxed: Bool = new Box<I32>(1).validate();
+System.assert(boxed);
+
+typedef Fixed = { let n: I32; };
+let extras = fn(): Object { { extra: fn(self: Object): I32 { 5 } } };
+prototype Fixed { ...extras(); n: 1; twice(): I32 { this.n * 2 }; };
+let extra: I32 = (new Fixed() as Object).extra();
+System.assert(extra == 5);
+System.assert(new Fixed().twice() == 2);
+"ok"
