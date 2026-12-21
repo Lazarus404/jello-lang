@@ -1910,14 +1910,12 @@ export let finishHir = fn(root: I32): Hir {
   }
 };
 
-// Whether `_typeName` spells types as source does, or as HIR dumps do.
-let _source = true;
-
 /** Returns the names of the type-edge entries of the Tuple, Function or Applied `ty`, joined by
  * ", ".
  * @param params  whether they are a Function's parameters, where a Null<T> is spelt so, since
- *   `?T` there is an Optional */
-let _typeArgNames = fn(ty: I32, params: Bool): Bytes {
+ *   `?T` there is an Optional
+ * @param source  whether to spell the types as diagnostics do rather than as HIR dumps do */
+let _typeArgNames = fn(ty: I32, params: Bool, source: Bool): Bytes {
   let output = "";
   let count = typeArgCount(ty);
   let i = 0;
@@ -1926,7 +1924,9 @@ let _typeArgNames = fn(ty: I32, params: Bool): Bytes {
     let arg = typeArg(ty, i);
     let inner = (params && (_kinds[arg] == Kind.Null)) ? innerOf(arg) : -1;
     if (i > 0) { output += ", "; }
-    output += inner >= 0 ? `${_source ? "Null<" : "null<"}${_typeName(inner)}>` : _typeName(arg);
+    output += inner >= 0
+      ? `${source ? "Null<" : "null<"}${_typeName(inner, source)}>`
+      : _typeName(arg, source);
     i++;
   }
 
@@ -1934,74 +1934,75 @@ let _typeArgNames = fn(ty: I32, params: Bool): Bytes {
 };
 
 /** Returns the name of the Null of `inner`; `?` and the inner name. `?` binds to a type atom, so a
- * function type is parenthesised. */
-let _nullableName = fn(inner: I32): Bytes {
-  let name = _typeName(inner);
+ * function type is parenthesised.
+ * @param source  whether to spell the types as diagnostics do rather than as HIR dumps do */
+let _nullableName = fn(inner: I32, source: Bool): Bytes {
+  let name = _typeName(inner, source);
   (kindOf(inner) == Kind.Function) ? `?(${name})` : `?${name}`
 };
 
-/** Returns `ty` spelt as diagnostics spell it, or as HIR dumps do when `_source` is false. A bound
+/** Returns `ty` spelt as diagnostics spell it, or as HIR dumps do when `source` is false. A bound
  * Var is spelt as its type, an unbound integer Var as I32 and any other unbound Var as
- * `Unknown`. */
-let _typeName = fn(ty: I32): Bytes {
+ * `Unknown`.
+ * @param source  whether to spell the types as diagnostics do rather than as HIR dumps do */
+let _typeName = fn(ty: I32, source: Bool): Bytes {
   match (kindOf(ty)) {
-    Bool => _source ? "Bool" : "bool",
-    I32 => _source ? "I32" : "i32",
-    I64 => _source ? "I64" : "i64",
-    Bytes => _source ? "Bytes" : "bytes",
-    Atom => _source ? "Atom" : "atom",
-    I8 => _source ? "I8" : "i8",
-    I16 => _source ? "I16" : "i16",
-    U8 => _source ? "U8" : "u8",
-    U16 => _source ? "U16" : "u16",
-    U32 => _source ? "U32" : "u32",
-    U64 => _source ? "U64" : "u64",
-    F16 => _source ? "F16" : "f16",
-    F32 => _source ? "F32" : "f32",
-    F64 => _source ? "F64" : "f64",
-    Array => `${_source ? "Array<" : "array<"}${_typeName(innerOf(ty))}>`,
-    List => `${_source ? "List<" : "list<"}${_typeName(innerOf(ty))}>`,
-    Null => innerOf(ty) < 0 ? (_source ? "Null" : "null") : _nullableName(innerOf(ty)),
-    Tuple => `${_source ? "Tuple<" : "tuple<"}${_typeArgNames(ty, false)}>`,
-    Function => `(${_typeArgNames(ty, true)}) -> ${_typeName(innerOf(ty))}`,
-    Optional => _nullableName(innerOf(ty)),
-    Rest => `${_typeName(innerOf(ty))}...`,
+    Bool => source ? "Bool" : "bool",
+    I32 => source ? "I32" : "i32",
+    I64 => source ? "I64" : "i64",
+    Bytes => source ? "Bytes" : "bytes",
+    Atom => source ? "Atom" : "atom",
+    I8 => source ? "I8" : "i8",
+    I16 => source ? "I16" : "i16",
+    U8 => source ? "U8" : "u8",
+    U16 => source ? "U16" : "u16",
+    U32 => source ? "U32" : "u32",
+    U64 => source ? "U64" : "u64",
+    F16 => source ? "F16" : "f16",
+    F32 => source ? "F32" : "f32",
+    F64 => source ? "F64" : "f64",
+    Array => `${source ? "Array<" : "array<"}${_typeName(innerOf(ty), source)}>`,
+    List => `${source ? "List<" : "list<"}${_typeName(innerOf(ty), source)}>`,
+    Null => innerOf(ty) < 0 ? (source ? "Null" : "null") : _nullableName(innerOf(ty), source),
+    Tuple => `${source ? "Tuple<" : "tuple<"}${_typeArgNames(ty, false, source)}>`,
+    Function => `(${_typeArgNames(ty, true, source)}) -> ${_typeName(innerOf(ty), source)}`,
+    Optional => _nullableName(innerOf(ty), source),
+    Rest => `${_typeName(innerOf(ty), source)}...`,
     Enum, Applied, Record => {
       let application = _application(ty);
-      application < 0 ? enumName(ty) : `${enumName(ty)}<${_typeArgNames(application, false)}>`
+      application < 0
+        ? enumName(ty)
+        : `${enumName(ty)}<${_typeArgNames(application, false, source)}>`
     },
-    Dynamic => _source ? "Dynamic" : "dynamic",
+    Dynamic => source ? "Dynamic" : "dynamic",
     Abstract => _bytes[_types[ty * _TYPE_WIDTH]],
-    ByteBuffer => _source ? "ByteBuffer" : "bytebuffer",
+    ByteBuffer => source ? "ByteBuffer" : "bytebuffer",
     Object when (_application(ty) >= 0) => {
-      `${_bytes[_types[ty * _TYPE_WIDTH]]}<${_typeArgNames(_application(ty), false)}>`
+      `${_bytes[_types[ty * _TYPE_WIDTH]]}<${_typeArgNames(_application(ty), false, source)}>`
     },
-    Object => ty != TYPE_OBJECT ? _bytes[_types[ty * _TYPE_WIDTH]] : _source ? "Object" : "object",
+    Object => ty != TYPE_OBJECT ? _bytes[_types[ty * _TYPE_WIDTH]] : source ? "Object" : "object",
     // An unbound integer Var is named as the I32 it defaults to.
-    Var => innerOf(ty) >= 0 ? _typeName(innerOf(ty))
-      : _flags(ty) == _INTEGER ? _typeName(TYPE_I32)
-      : _source ? "Unknown" : "unknown",
+    Var => innerOf(ty) >= 0 ? _typeName(innerOf(ty), source)
+      : _flags(ty) == _INTEGER ? _typeName(TYPE_I32, source)
+      : source ? "Unknown" : "unknown",
     Param => _bytes[innerOf(ty)],
   }
 };
 
 // Returns `ty` as a diagnostic names it; as source spells it.
 export let typeName = fn(ty: I32): Bytes {
-  _source = true;
-  _typeName(ty)
+  _typeName(ty, true)
 };
 
 // Returns `ty` as a HIR dump names it, with builtin types in lower case.
 export let hirTypeName = fn(ty: I32): Bytes {
-  _source = false;
-  _typeName(ty)
+  _typeName(ty, false)
 };
 
 /** Returns the type arguments of the Tuple, Function or Applied `ty` as diagnostics spell them,
  * joined by ", ". */
 export let typeArgNames = fn(ty: I32): Bytes {
-  _source = true;
-  _typeArgNames(ty, false)
+  _typeArgNames(ty, false, true)
 };
 
 // Appends a Local read of the binding ID `binding`, of type `ty`, and returns its ID.
