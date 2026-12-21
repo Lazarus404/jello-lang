@@ -304,6 +304,12 @@ let _record = fn(entries: Array<ObjectEntry>, ty: I32): I32 {
         spread = hideValue(statements, "spread", source);
         spreadType = H.typeOf(source);
       },
+      Field(name, Function(_, _, _, true)) => {
+        enterSyntax(syntaxChild(i));
+        let why = "a record literal has no methods; a method takes the Object it is called on as"
+          + " `this`, so it belongs in an Object literal";
+        throw coded(E0801, `${name} is a method, but ${why}`);
+      },
       Field(name, value) => {
         let field = fields[i];
 

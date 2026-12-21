@@ -126,6 +126,15 @@ export let checkSuperCall = fn(
   let outer = enterSyntax(syntaxChild(0));
   let ty = requireThis("`super`");
   let receiver = checkPresent(AstExpr.This, 0);
+
+  // A method of an Object literal reaches the `__proto__` of the literal, which it captured.
+  if (ty == H.TYPE_OBJECT) {
+    let home = checkPresent(AstExpr.Variable("super"), 0);
+    let parentObject = readObject(home, namedKey("__proto__"), H.TYPE_OBJECT);
+    enterSyntax(outer);
+    if (types.len() != 0) { throw coded(E0402, `super.${name} does not take type arguments`); }
+    return callField(parentObject, receiver, name, args);
+  }
   let parent = prototypeParent(ty);
 
   if (parent == -2) {

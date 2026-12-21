@@ -16,8 +16,8 @@ import { Kind, Op } from frontend.hir.Hir;
 import { expressionOf, indexLoop, printed, steppedWhile } from frontend.semantics.Derived;
 import { UNCHECKED_KINDS, checkedKind, storable } from frontend.semantics.Values;
 import {
-  checkArity, checkIndirectCall, checkOperand, checkPresent, checkType, enterSyntax, hasSpread,
-  hideValue, inferLater, objectValue, syntaxChild,
+  checkArity, checkIndirectCall, checkLiteralMethod, checkOperand, checkPresent, checkType,
+  declareHome, enterSyntax, forgetHome, hasSpread, hideValue, inferLater, objectValue, syntaxChild,
 } from frontend.semantics.TypeCheck;
 import { E0402, E0406, E0604, E0805, E0806, coded } from support.Codes;
 
@@ -163,9 +163,19 @@ let _spread = fn(value: AstExpr, index: I32): I32 {
   source
 };
 
+// Checks whether any entry is a method, `name(params) { ... }`, or `name: method fn ...`.
+let _hasMethod = fn(entries: Array<ObjectEntry>): Bool {
+  for (entry in entries) {
+    if (let Field(_, Function(_, _, _, true)) = entry) { return true; }
+  }
+  false
+};
+
 /** Checks an Object literal, `{ name: value, [key]: value, ...o }`; a new Object whose fields are
  * set in source order, a spread copying every field of its Object (`Object.keys`). A leading
- * spread is a copy of its Object, which shares its prototype.
+ * spread is a copy of its Object, which shares its prototype. A method is a function whose first
+ * parameter is `this`, the Object it is called on; `super` in it reaches the `__proto__` of this
+ * literal's Object.
  * @param entries  the literal's entries; a computed entry has two syntax children, its key then
  *   its value, and any other one
  * @return the block that builds it */
@@ -185,9 +195,17 @@ export let checkObject = fn(entries: Array<ObjectEntry>): I32 {
   let object = hideValue(statements, "object", fresh);
   let at = leading >= 0 ? 1 : 0;
   let i = at;
+  if (_hasMethod(entries)) { statements.push(declareHome(_object(object))); }
 
   while (i < entries.len()) {
     match (entries[i]) {
+      Field(name, Function(params, result, body, true)) => {
+        let outer = enterSyntax(syntaxChild(at));
+        let method = storable(checkLiteralMethod(params, result, body));
+        enterSyntax(outer);
+        statements.push(expressionOf(_write(_object(object), namedKey(name), method)));
+        at++;
+      },
       Field(name, value) => {
         statements.push(expressionOf(_store(_object(object), namedKey(name), value, at)));
         at++;
@@ -204,6 +222,7 @@ export let checkObject = fn(entries: Array<ObjectEntry>): I32 {
     };
     i++;
   }
+  if (_hasMethod(entries)) { forgetHome(); }
   statements.push(_object(object));
   H.node(Op.Block, H.TYPE_OBJECT, 0, 1, statements)
 };

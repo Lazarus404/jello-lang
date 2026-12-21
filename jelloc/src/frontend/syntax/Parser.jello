@@ -1265,8 +1265,9 @@ let _parseBitExpr = fn(): Expr {
 };
 
 /** Parses an object literal, `{ entry, ... }` with an optional trailing comma. An entry is
- * `name: value`, the shorthand `name` for `name: name`, `[key]: value` or `...value`; a name may
- * be a keyword. The shorthand's variable is marked at the name.
+ * `name: value`, the shorthand `name` for `name: name`, a method `name(params) [: R] { ... }`
+ * for `name: method fn(params) [: R] { ... }`, `[key]: value` or `...value`; a name may be a
+ * keyword. The shorthand's variable is marked at the name.
  * @return the object, unmarked */
 let _parseObject = fn(): Expr {
   expect(Token.LBrace);
@@ -1289,6 +1290,10 @@ let _parseObject = fn(): Expr {
       if (peek() == Token.Colon) {
         next();
         entries.push(ObjectEntry.Field(name, _parseExpr(0)));
+      } else if (peek() == Token.LParen) {
+        // `m(params) { ... }` is `m: method fn(params) { ... }`.
+        let methodStart = pos;
+        entries.push(ObjectEntry.Field(name, _markExpr(_parseFunction(true), methodStart)));
       } else {
         entries.push(ObjectEntry.Field(name, _markExpr(Expr.Variable(name), nameStart)));
       }
@@ -1300,9 +1305,29 @@ let _parseObject = fn(): Expr {
   Expr.Object(entries)
 };
 
+/** Checks whether the `(` at token `at` closes, and a `{` or `:` follows, as a method's
+ * parameters do and a call's arguments in a block never do. */
+let _methodFollows = fn(at: I32): Bool {
+  let depth = 0;
+  let i = at;
+
+  while (i < tokens.len()) {
+    match (tokens[i]) {
+      LParen => { depth++; },
+      RParen => { depth--; },
+      Eof => { return false; },
+      _ => null,
+    };
+    i++;
+    if (depth == 0) { break; }
+  }
+  (i < tokens.len()) && ((tokens[i] == Token.LBrace) || (tokens[i] == Token.Colon))
+};
+
 /** Checks whether the `{` at the cursor opens an object literal rather than a block; it does
- * when followed by `}`, `[`, `...`, an identifier and then `:`, `,` or `}`, or a keyword and then
- * `:`. So `{}` and the shorthand `{ x }` are objects even where a statement starts. */
+ * when followed by `}`, `[`, `...`, an identifier and then `:`, `,` or `}`, an identifier and a
+ * parenthesised list that a `{` or `:` follows (a method), or a keyword and then `:`. So `{}` and
+ * the shorthand `{ x }` are objects even where a statement starts. */
 let _braceIsObject = fn(): Bool {
   if ((pos + 1) >= tokens.len()) { return false; }
   let second = tokens[pos + 1];
@@ -1314,6 +1339,7 @@ let _braceIsObject = fn(): Bool {
 
       match (tokens[pos + 2]) {
         Colon, Comma, RBrace => true,
+        LParen => _methodFollows(pos + 2),
         _ => false,
       }
     },

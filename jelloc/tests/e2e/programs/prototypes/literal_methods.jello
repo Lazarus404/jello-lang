@@ -1,0 +1,41 @@
+// expect: ok
+// A method in an Object literal is a field holding a function whose first parameter is `this`, the
+// Object it is called on. `method fn` and `super` work in it, as in a prototype's method.
+let Transaction = {
+  sender: "a@b.com",
+  describe(): Bytes { `tx from ${this.sender}` },
+  total(fee: I32): I32 { (this.amount as I32) + fee },
+};
+
+// OLOO: an Object that delegates to another and overrides one of its methods.
+let HashTransaction = {
+  __proto__: Transaction,
+  describe(): Bytes { let inner: Bytes = super.describe(); `hash ${inner}` },
+};
+let tx = { __proto__: HashTransaction, amount: 40 };
+let text: Bytes = tx.describe();
+let total: I32 = tx.total(2);
+System.assert(text == "hash tx from a@b.com");
+System.assert(total == 42);
+
+// `this` is the receiver, so state is the receiver's; `super` is the literal's own `__proto__`,
+// even when a further Object delegates to it.
+let counter = {
+  n: 0,
+  inc(): I32 { this.n = (this.n as I32) + 1; this.n as I32 },
+  twice(): I32 { let step = method fn(): I32 { let n: I32 = this.inc(); n }; step() + step() },
+};
+let child = { __proto__: counter, n: 10 };
+let first: I32 = counter.inc();
+let both: I32 = child.twice();
+System.assert(first == 1);
+System.assert(both == 11 + 12);
+System.assert(counter.n == 1);
+
+// An entry may also be written `name: method fn(...)`, and a method may be passed on as a value.
+let shout = { say: method fn(word: Bytes): Bytes { `${word}!` } };
+let said: Bytes = shout.say("hi");
+System.assert(said == "hi!");
+let keysOf = { a(): I32 { 1 }, b(): I32 { 2 } }.keys().len();
+System.assert(keysOf == 2);
+"ok"

@@ -6353,6 +6353,36 @@ let _checkFunctionLiteral = fn(
   H.node(Op.FunctionRef, _functionType(index), index + 1, 0, captured)
 };
 
+/** Checks the method `name(params) { ... }` of an Object literal, a function whose first
+ * parameter is `this`, the Object it is called on, so `this`, `method fn` and `super` work in it.
+ * The current syntax is the method's own.
+ * @param params  its parameters
+ * @param result  its result type, or null
+ * @param body  its body
+ * @return the `FunctionRef` node */
+export let checkLiteralMethod = fn(
+  params: Array<Parameter>, result: Null<AstType>, body: AstBlock
+): I32 {
+  let index = _addFunction("method", params, result, -1, _syntax, H.TYPE_OBJECT);
+  let captured = _checkFunction(index, body, _syntax);
+  H.node(Op.FunctionRef, _functionType(index), index + 1, 0, captured)
+};
+
+/** Declares `super`, which no source name can be, as the Object literal `value` being built, so
+ * that the literal's methods capture it; `super.m(args)` in one calls `m` of its `__proto__`.
+ * @return the `Declare` */
+export let declareHome = fn(value: I32): I32 {
+  let ty = H.typeOf(value);
+  H.declareBinding(Op.Const, _declare("super", ty, false), "super", value)
+};
+
+/** Ends the scope of the `super` that `declareHome` declared, once the literal's methods are
+ * checked, so it names nothing after the literal. */
+export let forgetHome = fn(): Bool {
+  _popTo(_nameIds.len() - 1);
+  true
+};
+
 /** Checks a value block; its statements and then its tail, in a scope of their own.
  * @param statements  the block's statements, children of the current syntax from 0 on
  * @param tail  the trailing expression, which gives the block its value
