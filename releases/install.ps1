@@ -4,15 +4,18 @@
 #
 #   <prefix>\sdk\<version>\   bin, lib, include, std and licenses
 #   <prefix>\current          the version in use, a directory junction
+#   <prefix>\packages\        the package store, which deps.get and deps.install fill and
+#                             uninstalling keeps
 #
-# The user's environment gets <prefix>\current\bin on PATH, and JELLO_ROOT and JELLO_STD_PATH,
-# where jelloc finds the standard library; the uninstaller takes them away again.
+# The user's environment gets <prefix>\current\bin on PATH, JELLO_ROOT and JELLO_STD_PATH, where
+# jelloc finds the standard library, and JELLO_HOME, which holds the package store; the
+# uninstaller takes them away again.
 #
 #   install.ps1 [-Prefix dir] [-NoPath]
 #   install.ps1 -Uninstall [-Prefix dir]
 #
 #   -Prefix dir   install under dir (default %LOCALAPPDATA%\jello)
-#   -NoPath       set JELLO_ROOT and JELLO_STD_PATH, but leave PATH alone
+#   -NoPath       set JELLO_ROOT, JELLO_HOME and JELLO_STD_PATH, but leave PATH alone
 #   -Uninstall    remove this version, and, when no version is left in use, the environment
 #                 it set
 [CmdletBinding()]
@@ -92,6 +95,7 @@ if ($Uninstall) {
   if (-not (Test-Path -LiteralPath $current) -and (-not $root -or ($root -eq $current))) {
     Set-UserPath (Remove-FromPath (Get-UserPath) $bin)
     [Environment]::SetEnvironmentVariable('JELLO_ROOT', $null, 'User')
+    [Environment]::SetEnvironmentVariable('JELLO_HOME', $null, 'User')
     [Environment]::SetEnvironmentVariable('JELLO_STD_PATH', $null, 'User')
   }
   Write-Output "Uninstalled Jello $version from $Prefix."
@@ -134,6 +138,7 @@ if (-not $NoPath) {
   Set-UserPath ((@($bin, (Remove-FromPath (Get-UserPath) $bin)) | Where-Object { $_ }) -join ';')
 }
 [Environment]::SetEnvironmentVariable('JELLO_ROOT', $current, 'User')
+[Environment]::SetEnvironmentVariable('JELLO_HOME', $Prefix, 'User')
 [Environment]::SetEnvironmentVariable('JELLO_STD_PATH', (Join-Path $current 'std'), 'User')
 
 # The installed tools, run as a new terminal would find them, in a scratch directory.

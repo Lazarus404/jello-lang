@@ -30,6 +30,8 @@ export typedef Project = {
   let tests: Array<Bytes>;
   // The directories of the native libraries it and its packages have, its own first.
   let libraries: Array<Bytes>;
+  // The directories of the packages its `dependencies` reach, which its program runs with.
+  let packages: Array<Bytes>;
 };
 
 /** A dependency some manifest names; `at` is the offset of its value in `namedIn`, the path of
@@ -195,12 +197,12 @@ let _locate = fn(places: Array<Bytes>, name: Bytes): Bytes {
 };
 
 /** Finds the packages of `dependencies` from index `start` on, in `places`, adding each one's
- * source root to `sources`, its native libraries to `libraries`, and its own dependencies to
- * `dependencies`, which it finds in turn.
+ * directory to `found`, its source root to `sources`, its native libraries to `libraries`, and its
+ * own dependencies to `dependencies`, which it finds in turn.
  * @throws a located error for a dependency no place holds */
 let _resolve = fn(
-  dependencies: Array<Dependency>, start: I32, places: Array<Bytes>, sources: Array<Bytes>,
-  libraries: Array<Bytes>
+  dependencies: Array<Dependency>, start: I32, places: Array<Bytes>, found: Array<Bytes>,
+  sources: Array<Bytes>, libraries: Array<Bytes>
 ) {
   let d = start;
 
@@ -227,6 +229,7 @@ let _resolve = fn(
       jdll = _string(read, "jdll", "jdll");
       _dependencies(read, "dependencies", dependencies);
     }
+    found.push(dir);
     sources.push(inDirectory(dir, src));
     _addLibraries(dir, jdll, libraries);
     d++;
@@ -261,12 +264,13 @@ export let loadProject = fn(root: Bytes): Project {
    * its tests alone. */
   let dependencies = Array.new<Dependency>(0);
   _dependencies(manifest, "dependencies", dependencies);
-  _resolve(dependencies, 0, places, sources, libraries);
+  let packages = Array.new<Bytes>(0);
+  _resolve(dependencies, 0, places, packages, sources, libraries);
   let shared = dependencies.len();
   let testSources = Array.new<Bytes>(0);
   _dependencies(manifest, "dev_dependencies", dependencies);
-  _resolve(dependencies, shared, places, testSources, libraries);
-  { root, sources, testSources, tests, libraries }
+  _resolve(dependencies, shared, places, Array.new<Bytes>(0), testSources, libraries);
+  { root, sources, testSources, tests, libraries, packages }
 };
 
 /** Returns what a compile that names no input, or no output, assumes in directory `dir`: the

@@ -82,5 +82,5 @@ clang -I"$JELLO_ROOT/include" main.c main-rc.o "$JELLO_ROOT/lib/libjello_vm.a" \
   -static -lpthread -lws2_32 -lbcrypt
 ```
 
-The program finds the native libraries as `jello` does: beside it, in `JELLO_JDLL_PATH`, or in
-`../lib` from its directory.
+The program finds the native libraries as `jello` does: beside it, in `JELLO_JDLL_PATH`, in
+`../lib` from its directory, or in `$JELLO_ROOT/lib`.

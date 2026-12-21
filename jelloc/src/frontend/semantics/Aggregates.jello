@@ -1514,8 +1514,14 @@ let _method = fn(
     }
 
     /* An instance's methods are its prototype's; a function of `Object`, such as `len`, which
-     * counts the fields, would silently stand in for a method the prototype lacks. */
-    if (H.isPrototype(declared) && (exports.indexOf(name) >= 0)) {
+     * counts the fields, would silently stand in for a method the prototype lacks. The
+     * prototype itself, named, is an Object to fill in, as `P.merge(mixin)` does. */
+    let named = match (base) {
+      Variable(space) => !isBound(space) && H.isPrototype(scopedType(space)),
+      _ => false,
+    };
+
+    if (H.isPrototype(declared) && !named && (exports.indexOf(name) >= 0)) {
       throw coded(E0800, `${H.typeName(declared)} has no method ${name}; Object.${name} is not one`);
     }
 
@@ -1649,7 +1655,9 @@ let _call = fn(
     Member(Variable(space), name) when (!isBound(space) && H.isLayout(scopedType(space))) => {
       _layoutCall(scopedType(space), name, types, args)
     },
-    Member(Variable(space), name) when (!isBoundOrAhead(space)) => {
+    // A prototype's name is also its Object, so `P.m(args)` is a method call on it.
+    Member(Variable(space), name)
+      when (!isBoundOrAhead(space) && !H.isPrototype(scopedType(space))) => {
       touch(space);
       if (scopedType(space) >= 0) { throw coded(E0301, `${space} is a type, not a value`); }
       let unknown = `unknown name ${space} in ${space}.${name}`;

@@ -1,0 +1,34 @@
+// expect: ok
+// A prototype's name is its Object, so `P.m(args)` calls `m` with the prototype as `this`, as
+// `o.m(args)` does on any Object, and an Object function such as `merge` fills it in.
+prototype Tx {
+  fee: 6;
+  validate(email: Bytes): Bytes { email + "!" };
+  feeOf(n: I32): I32 { (this.fee as I32) * n };
+};
+System.assert(Tx.validate("a@b.com") == "a@b.com!");
+System.assert(Tx.feeOf(2) == 12);
+
+typedef Point = { let x: I32; };
+prototype Point { x: 4; twice(): I32 { this.x * 2 }; };
+System.assert(Point.twice() == 8);
+
+prototype Box<T> { tag(): Bytes { "box" }; };
+System.assert(Box<I32>.tag() == "box");
+
+// A local of the same name hides the prototype.
+let hidden = fn(): I32 { let Tx = { feeOf: fn(self: Object, n: I32): I32 { n } }; Tx.feeOf(3) };
+System.assert(hidden() == 3);
+
+let HasHash = fn(keys: Array<Atom>): Object {
+  let show = fn(self: Object): Bytes {
+    keys.map(fn(k: Atom): Bytes { Std.string(self[k]) }).join("|")
+  };
+  { hash: show }
+};
+prototype Block { init(i: I32) { this.index = i; this.prev = "0"; }; };
+Block.merge(HasHash([:index, :prev]));
+let hash: Bytes = new Block(1).hash();
+System.assert(hash == "1|0");
+System.assert(Block.len() == 2);
+"ok"

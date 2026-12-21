@@ -3,9 +3,10 @@
  * mode asks; lexing, parsing, module loading and type checking into HIR, lowering to IR,
  * legalisation and register allocation, and emission of the `.jlo` module. It also prints the
  * requested listing or writes the module (when asked), and turns a thrown error into a
- * located diagnostic on standard error and an exit status. The subcommands `run`, `test` and
- * `deps.get` work in the project `Project` finds, and replace the process with `jello` or
- * `jlo_tool` once there is something to run, and `--explain` prints what an error code means.
+ * located diagnostic on standard error and an exit status. The subcommands `run`, `test`,
+ * `deps.get` and `deps.install`, and `--release`, work in the project `Project` finds, and replace
+ * the process with `jello` or `jlo_tool` once there is something to run, and `--explain` prints
+ * what an error code means.
  * `Main.jello` calls `run`, here. */
 
 import { lexFile } from frontend.syntax.Lexer;
@@ -57,19 +58,23 @@ import { spanOf, spanPathOf } from frontend.hir.Hir;
  * - `Lowered` (`--ir`) prints the IR;
  * - `Legalized` (`--jlo`) prints the allocated IR and, with `--out`, also writes the module;
  * - `Emit` (no mode flag) writes the module to the `--out` path, or else to `build/` (`_assume`);
+ * - `Release` (`--release`) writes the project's entry module as `Emit` does, then makes the
+ *   project's release from it, in the `--out` directory or else `build/release/` (`_release`);
  * - `Expanders` (`--expanders`, which `frontend.Macros` passes when it runs the compiler) returns
  *   the module of the program that runs the input's macros;
  * - `Help` (`--help`) prints how to use the compiler. */
-enum Mode { Lex; Parse; Typed; Lowered; Legalized; Emit; Expanders; Help; }
+enum Mode { Lex; Parse; Typed; Lowered; Legalized; Emit; Release; Expanders; Help; }
 
 // The usage text, printed by `--help` and after a command-line error.
 const _USAGE = "usage: jelloc [input.jello] [--out path | --lex | --parse | --hir [--spans] | --ir | "
   + "--jlo [--out path]] [--std dir] [--path dir]...\n"
+  + "       jelloc --release [--out dir] [--std dir] [--path dir]...\n"
   + "       jelloc --test <file.test.jello>... --path dir... (--out path | --hir [--spans] | "
   + "--ir | --jlo [--out path]) [--std dir]\n"
   + "       jelloc run [--std dir] [--path dir]... [file.jello [args...]]\n"
   + "       jelloc test [--std dir] [--path dir]... [dir...] [-- args...]\n"
   + "       jelloc deps.get [dir]\n"
+  + "       jelloc deps.install [dir]\n"
   + "       jelloc fmt [--check] [--strip-comments] [path...]\n"
   + "       jelloc --explain <code>\n"
   + "       jelloc --version\n\n"
@@ -79,8 +84,12 @@ const _USAGE = "usage: jelloc [input.jello] [--out path | --lex | --parse | --hi
   + "  test         compile every *.test.jello file under the dirs (by default\n"
   + "               the project's test.dirs) into one test binary in build/\n"
   + "               and run it, passing it args\n"
-  + "  deps.get     fetch the project's dependencies into packages/, with\n"
+  + "  deps.get     fetch the project's dependencies into the package store,\n"
+  + "               $JELLO_HOME/packages, and link them from packages/, with\n"
   + "               jlo_tool get-deps\n"
+  + "  deps.install install the project, as a package, into the package store,\n"
+  + "               where deps.get finds its version, with jlo_tool\n"
+  + "               install-package\n"
   + "  fmt          lay out the files and the files under the directories (by\n"
   + "               default the inputs of the nearest .formatter) as the\n"
   + "               .formatter says; --check lists those it would change and\n"
@@ -94,6 +103,10 @@ const _USAGE = "usage: jelloc [input.jello] [--out path | --lex | --parse | --hi
   + "  --out path   write the compiled module to path; by default,\n"
   + "               build/<name>.jlo in the project or the current directory,\n"
   + "               named by jello.json's \"name\", else the directory's\n"
+  + "  --release    compile the project's entry module, as with no flag, and\n"
+  + "               make the project's release from it with jlo_tool release:\n"
+  + "               a folder that runs without Jello, and its archive, in\n"
+  + "               build/release/, or the --out dir\n"
   + "  --std dir    resolve std.* imports under dir (by default\n"
   + "               $JELLO_STD_PATH)\n"
   + "  --path dir   resolve other imports under dir too, after the input's\n"
@@ -111,10 +124,11 @@ const _USAGE = "usage: jelloc [input.jello] [--out path | --lex | --parse | --hi
   + "               print the compiler's version\n"
   + "  --help       print this help\n\n"
   + "A project is the nearest directory at or above the file (run), or the\n"
-  + "first dir (test, deps.get), or else the current directory, that holds a\n"
-  + "jello.json. Its src, and each dependency's, are searched after the\n"
-  + "--path roots. run and test find jello, and deps.get jlo_tool, as\n"
-  + "$JELLO_VM and $JELLO_JLO_TOOL say, else beside jelloc, else on PATH.\n\n"
+  + "first dir (test, deps.get, deps.install), or else the current directory,\n"
+  + "that holds a jello.json. Its src, and each dependency's, are searched\n"
+  + "after the --path roots. run and test find jello, and deps.get,\n"
+  + "deps.install and --release jlo_tool, as $JELLO_VM and $JELLO_JLO_TOOL say,\n"
+  + "else beside jelloc, else on PATH.\n\n"
   + "Exit status: 0 on success, 1 when the program does not compile (the\n"
   + "diagnostic is on standard error), 2 for a bad command line, 3 for an\n"
   + "internal error (a compiler bug). run and test exit as the program does.\n";
@@ -176,9 +190,9 @@ let _commonOption = fn(args: List<Bytes>): List<Bytes> {
  * @return the input files, which may be none without `--test`, the mode (`Emit` when no mode
  *         flag is given), and the `--out` path, or empty
  * @throws an error for an unknown option, an option without its value, two mode flags, a second
- *         input without `--test`, `--test` with no input, with `--lex` or `--parse`, or with no
- *         mode flag and no `--out`, `--spans` without `--hir`, or `--out` with a mode flag other
- *         than `--jlo` */
+ *         input without `--test`, `--test` with no input, with `--lex`, `--parse` or `--release`,
+ *         or with no mode flag and no `--out`, `--spans` without `--hir`, `--out` with a mode flag
+ *         other than `--jlo` or `--release`, or `--release` with an input */
 let _parseArgs = fn(argv: List<Bytes>): Tuple<Array<Bytes>, Mode, Bytes> {
   let inputs = Array.new<Bytes>(0);
   let mode: ?Mode = null;
@@ -201,6 +215,7 @@ let _parseArgs = fn(argv: List<Bytes>): Tuple<Array<Bytes>, Mode, Bytes> {
       "--hir" => Mode.Typed,
       "--ir" => Mode.Lowered,
       "--jlo" => Mode.Legalized,
+      "--release" => Mode.Release,
       "--expanders" => Mode.Expanders,
       _ => null,
     };
@@ -210,7 +225,7 @@ let _parseArgs = fn(argv: List<Bytes>): Tuple<Array<Bytes>, Mode, Bytes> {
     } else if (arg == "--test") {
       _testing = true;
     } else if (flag != null) {
-      if (mode != null) { throw "choose one of --lex, --parse, --hir, --ir, --jlo"; }
+      if (mode != null) { throw "choose one of --lex, --parse, --hir, --ir, --jlo, --release"; }
       mode = flag;
     } else if (arg == "--out") {
       output = _value(cur, arg, "a path");
@@ -225,8 +240,12 @@ let _parseArgs = fn(argv: List<Bytes>): Tuple<Array<Bytes>, Mode, Bytes> {
   if (_testing && (inputs.len() == 0)) { throw "no test file"; }
   if (!_testing && (inputs.len() > 1)) { throw `unexpected argument: ${inputs[1]}`; }
 
-  if (_testing && ((mode == Mode.Lex) || (mode == Mode.Parse))) {
-    throw "--test cannot be combined with --lex or --parse";
+  if (_testing && ((mode == Mode.Lex) || (mode == Mode.Parse) || (mode == Mode.Release))) {
+    throw "--test cannot be combined with --lex, --parse or --release";
+  }
+
+  if ((mode == Mode.Release) && (inputs.len() > 0)) {
+    throw `--release makes the project's entry module, not ${inputs[0]}`;
   }
   if (_spans && (mode != Mode.Typed)) { throw "--spans requires --hir"; }
 
@@ -234,7 +253,7 @@ let _parseArgs = fn(argv: List<Bytes>): Tuple<Array<Bytes>, Mode, Bytes> {
     throw "output path required; pass --out <path>";
   }
 
-  if ((mode != null) && (mode != Mode.Legalized) && (output != "")) {
+  if ((mode != null) && (mode != Mode.Legalized) && (mode != Mode.Release) && (output != "")) {
     throw "--out cannot be combined with --lex, --parse, --hir or --ir";
   }
   (inputs, mode ?? Mode.Emit, output)
@@ -567,6 +586,12 @@ let _emit = fn(inputs: Array<Bytes>, output: Bytes): Bytes {
   }, "")
 };
 
+// Returns jello's `--jdll-path` option for the directories `libraries`, or nothing for none.
+let _jdllPath = fn(libraries: Array<Bytes>): Array<Bytes> {
+  if (libraries.len() == 0) { return Array.new<Bytes>(0); }
+  ["--jdll-path", libraries.join(os() == "windows" ? ";" : ":")]
+};
+
 /** Compiles `inputs` into the module `output`, reporting a failure as `run` does, and runs it with
  * jello and `args`, its native libraries also found in the directories `near`, then in those of
  * `project`. */
@@ -585,14 +610,29 @@ let _compileAndRun = fn(
     if (exists(dir)) { libraries.push(dir); }
   }
   if (project != null) { libraries.appendFrom(project.libraries, 0); }
-  let vm = [_tool("JELLO_VM", "jello")];
-
-  if (libraries.len() > 0) {
-    vm.push("--jdll-path");
-    vm.push(libraries.join(os() == "windows" ? ";" : ":"));
-  }
+  let vm = [_tool("JELLO_VM", "jello")].appendFrom(_jdllPath(libraries), 0);
   vm.push(output);
   _exec(vm.appendFrom(args, 0))
+};
+
+/** Compiles `inputs`, the project's entry module, into `module`, as a compile without `--out`
+ * does, and replaces the process with jlo_tool's `release`, which makes the release of `project`
+ * from it, with the licences of its packages, in directory `out`, or else in `build/release/`. */
+let _release = fn(project: Project, inputs: Array<Bytes>, module: Bytes, out: Bytes) {
+  _emit(inputs, module);
+  let tool = [_tool("JELLO_JLO_TOOL", "jlo_tool"), "release", project.root, module];
+  tool.appendFrom(_jdllPath(project.libraries), 0);
+
+  for (dir in project.packages) {
+    tool.push("--package");
+    tool.push(dir);
+  }
+
+  if (out != "") {
+    tool.push("--out");
+    tool.push(out);
+  }
+  _exec(tool)
 };
 
 /** Runs `jelloc run [options] <file.jello> [args...]`; the options are jelloc's, and the
@@ -705,18 +745,18 @@ let _testCommand = fn(argv: List<Bytes>) {
   _compileAndRun(files, `${_buildDir(project, "build")}/test.jlo`, args, project, [])
 };
 
-/** Runs `jelloc deps.get [dir]`; jlo_tool fetches the dependencies of the project at or above
- * `dir`, or else the current directory.
- * @throws an error for a bad command line */
-let _depsCommand = fn(argv: List<Bytes>) {
+/** Returns the subcommand `jelloc deps.get [dir]` or `jelloc deps.install [dir]`, which runs
+ * jlo_tool's command `tool` on the project at or above `dir`, or else the current directory, and
+ * throws an error for a bad command line. */
+let _depsCommand = fn(tool: Bytes): (List<Bytes>) -> Null { fn(argv: List<Bytes>) {
   let args = toArray(argv);
   if (args.len() > 1) { throw `unexpected argument: ${args[1]}`; }
   if ((args.len() == 1) && args[0].startsWith("-")) { throw `unknown option: ${args[0]}`; }
 
   let root = findProject(args.len() == 0 ? "." : args[0]);
   if (root == "") { _exit(1, "jelloc: no jello.json here or in a directory above\n"); }
-  _exec([_tool("JELLO_JLO_TOOL", "jlo_tool"), "get-deps", root])
-};
+  _exec([_tool("JELLO_JLO_TOOL", "jlo_tool"), tool, root])
+} };
 
 /** Runs `jelloc fmt [--check] [--strip-comments] [path...]`; lays out the files at and under the
  * paths, or under the inputs of the nearest `.formatter`, in the style it gives each. A file that
@@ -799,7 +839,8 @@ let _subcommand = fn(name: Bytes, args: List<Bytes>): Bool {
   let command: ?((List<Bytes>) -> Null) = match (name) {
     "run" => _runCommand,
     "test" => _testCommand,
-    "deps.get" => _depsCommand,
+    "deps.get" => _depsCommand("get-deps"),
+    "deps.install" => _depsCommand("install-package"),
     "fmt" => _fmtCommand,
     _ => null,
   };
@@ -843,7 +884,15 @@ export let run = fn(argv: List<Bytes>): Bytes {
     _exit(2, `jelloc: ${e}\n${_USAGE}`);
     (Array.new<Bytes>(0), Mode.Help, "")
   };
-  let output = _assume(inputs, mode, given);
+  /* A release compiles what a compile without `--out` would, its `--out` being where the release
+   * goes, but only in a project. */
+  let releasing = mode == Mode.Release;
+  let project = releasing ? _project(".") : null;
+
+  if (releasing && (project == null)) {
+    _exit(1, "jelloc: --release needs a project (no jello.json here or above)\n");
+  }
+  let output = _assume(inputs, releasing ? Mode.Emit : mode, releasing ? "" : given);
 
   if (mode != Mode.Help) {
     for (input in inputs) {
@@ -867,6 +916,10 @@ export let run = fn(argv: List<Bytes>): Bytes {
       listing
     }, ""),
     Emit => _emit(inputs, output),
+    Release => {
+      if (project != null) { _release(project, inputs, output, given); }
+      ""
+    },
     // The compiler runs as a macro program does, so a failure is thrown, not printed.
     Expanders => {
       _expanding = true;

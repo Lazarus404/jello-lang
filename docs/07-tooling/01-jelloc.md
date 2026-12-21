@@ -16,11 +16,13 @@ In a project, or a directory holding `src/Main.jello`, `jelloc` alone compiles t
 ```text
 jelloc [input.jello] [--out path | --lex | --parse | --hir [--spans] | --ir | --jlo [--out path]]
        [--std dir] [--path dir]...
+jelloc --release [--out dir] [--std dir] [--path dir]...
 jelloc --test <file.test.jello>... --path dir... (--out path | --hir [--spans] | --ir | --jlo [--out path])
        [--std dir]
 jelloc run [--std dir] [--path dir]... [file.jello [args...]]
 jelloc test [--std dir] [--path dir]... [dir...] [-- args...]
 jelloc deps.get [dir]
+jelloc deps.install [dir]
 jelloc fmt [--check] [--strip-comments] [path...]
 jelloc --explain <code>
 jelloc --version
@@ -36,6 +38,7 @@ Options may come before or after the input file.
 | `--out path` | Write the compiled module to `path`, rather than to `build/` (see [Defaults](#defaults)). |
 | `--std dir` | Find `std.*` modules under `dir`. Without it, the `JELLO_STD_PATH` environment variable gives the directory. |
 | `--path dir` | Find other modules under `dir` too, after the input's own directory. Repeatable; the roots are searched in the order given. |
+| `--release` | Compile the project's entry module, as `jelloc` alone does, and make the project's release from it: a folder that runs without Jello installed, and its archive, in `build/release/`, or in the `--out` directory (see [Releasing an app](03-projects.md#releasing-an-app)). It needs a project, and takes no input. |
 | `--test` | Compile test files into a test binary instead of a program (see [Testing](04-testing.md)). |
 | `--version`, `-v` | Print the compiler's version, such as `jelloc 0.1.1`, and exit 0. It is the release's, which the VM's standard library reports. |
 | `--help` | Print the usage and exit 0. |
@@ -44,8 +47,8 @@ How imports are resolved against the source roots is described in
 [Modules](../05-modules.md#source-roots).
 
 A compile of a named input is self-contained: it reads only the files the program imports, and
-searches no project's sources. The `run`, `test` and `deps.get` subcommands, and a compile that
-names no input, are the ones that work in a project.
+searches no project's sources. The `run`, `test` and `deps.get` subcommands, `--release`, and a
+compile that names no input, are the ones that work in a project.
 
 ## Defaults
 
@@ -100,13 +103,15 @@ Eof
 The command line is an error (status 2, with the usage) when:
 
 - no input is given and there is no entry module, or two inputs are given without `--test`;
-- two of `--lex`, `--parse`, `--hir`, `--ir` and `--jlo` are given;
+- two of `--lex`, `--parse`, `--hir`, `--ir`, `--jlo` and `--release` are given;
 - `--test` is given with neither `--out` nor a listing option;
 - `--out` is given with `--lex`, `--parse`, `--hir` or `--ir`;
-- `--spans` is given without `--hir`, or `--test` with `--lex` or `--parse`;
+- `--spans` is given without `--hir`, or `--test` with `--lex`, `--parse` or `--release`;
+- `--release` is given an input;
 - an option is unknown, or lacks its value.
 
-An input file that does not exist is status 1: `jelloc: cannot read main.jello`.
+An input file that does not exist is status 1: `jelloc: cannot read main.jello`, and so is
+`--release` outside a project.
 
 ## Subcommands
 
@@ -118,11 +123,13 @@ The subcommands compile and run in one step. They find a project, the nearest di
 |---------|------|
 | `jelloc run [options] [file.jello [args...]]` | Compiles the file, by default the entry module (see [Defaults](#defaults)), into the project's `build/run/` (outside a project, under `jelloc/build/run/` in the [temporary directory](../06-stdlib/03-io.md#stdsysplatform)) and runs it with `jello`, passing it `args`. |
 | `jelloc test [options] [dir...] [-- args...]` | Compiles every `*.test.jello` file under the directories, by default the project's test directories, into one test binary, `build/test.jlo`, and runs it with the arguments after `--`. |
-| `jelloc deps.get [dir]` | Fetches the dependencies of the project at or above `dir`, or the current directory, into its `packages/`. |
+| `jelloc deps.get [dir]` | Fetches the dependencies of the project at or above `dir`, or the current directory, into the [package store](03-projects.md#the-package-store), and links them from its `packages/`. |
+| `jelloc deps.install [dir]` | Installs the project at or above `dir`, or the current directory, into the package store as a package, for the projects that ask for its version. |
 | `jelloc fmt [--check] [--strip-comments] [path...]` | Lays out the files, and the files under the directories, by default the inputs of the nearest `.formatter`. See [Formatting](08-formatting.md). |
 
 `run` and `test` replace the compiler's process with `jello`, so they exit as the program does.
-`deps.get` runs `jlo_tool get-deps`. Each tool is found as an environment variable says,
+`deps.get` runs `jlo_tool get-deps`, `deps.install` `jlo_tool install-package`, and `--release`
+`jlo_tool release`. Each tool is found as an environment variable says,
 `JELLO_VM` for `jello` and `JELLO_JLO_TOOL` for `jlo_tool`, else beside `jelloc`, else on
 `PATH`.
 
@@ -192,8 +199,8 @@ mistake in the program.
 
 | Status | Meaning |
 |--------|---------|
-| 0 | The module was written, or the listing printed. |
-| 1 | The program does not compile, or an input cannot be read. |
+| 0 | The module was written, the listing printed, or the release made. |
+| 1 | The program does not compile, an input cannot be read, or the release cannot be made. |
 | 2 | The command line is wrong, or `--explain` was given an unknown code. |
 | 3 | Internal error: a compiler bug. |
 

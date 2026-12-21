@@ -23,7 +23,7 @@ import type { Listener, Stream } from std.net.Tcp;
 load { net_tls_start, net_error, net_error_text } from vm;
 load { tls_version, tls_config } from tls;
 
-let _make: (Bool, Bytes, Bytes) -> Dynamic = tls_config;
+let _make: (Bool, Bool, Bytes, Bytes) -> Dynamic = tls_config;
 let _start: (Dynamic, Dynamic, Bytes, I32) -> Bool = net_tls_start;
 let _error: () -> I32 = net_error;
 let _errorText: (I32) -> Bytes = net_error_text;
@@ -49,7 +49,7 @@ export prototype Config {
 /* SERVER's configuration from CERTIFICATES and KEY, as tls_config makes it,
  * or, when it gives an error code instead, what stops it being made. */
 let _config = fn(server: Bool, certificates: Bytes, key: Bytes): Config {
-  let made = _make(server, certificates, key);
+  let made = _make(server, false, certificates, key);
   if (made is I32) { throw _errorText(made as I32); };
   new Config(made)
 };

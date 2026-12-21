@@ -965,6 +965,8 @@ first it can open (the [jello](02-jello.md#native-libraries) page has the detail
 6. the directory `jello` is in, and then `../lib` from there;
 7. `lib/` in the `JELLO_ROOT` environment variable's directory, an installation.
 
+A sealed executable, as `jelloc --release` makes, looks only in the first two, beside itself.
+
 Outside a project, `jelloc run file.jello` compiles the program somewhere out of the way, so it
 adds `file.jello`'s directory, and `jdll/` in it, to the search: libraries beside the source are
 found, as in this page's examples.
@@ -978,6 +980,9 @@ directory with `"jdll"` in `jello.json`. A package that ships natives does the s
 - `jello --boot --bundle -o dist/app main.jlo` makes an executable and copies every library the
   program uses, `std.jdll` included, into `dist/jdll/`, so the `dist` directory can be zipped and
   shipped as it is.
+- In a project, `jelloc --release` does this, sealed, so the executable loads only the libraries
+  beside it, and adds the assets and licences (see
+  [Releasing an app](03-projects.md#releasing-an-app)).
 - A `.jdll` is built for one system and one processor, so ship one per target. On macOS you can
   build both processors into one file with `-arch arm64 -arch x86_64`.
 - Rebuild your libraries when you upgrade Jello to a version with a new ABI; the VM tells you

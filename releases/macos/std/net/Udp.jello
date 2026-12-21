@@ -15,30 +15,64 @@ import type { Inbox } from std.concurrent.Process;
 
 load {
   net_udp_bind,
+  net_udp_connect,
+  net_udp_dont_fragment,
+  net_udp_hop_limit,
+  net_udp_traffic_class,
+  net_udp_report_unreachable,
+  net_udp_unreachable,
+  net_udp_report_headers,
+  net_udp_headers,
   net_receive_from,
+  net_receive_many,
   net_send_to,
   net_send_to_address,
+  net_sender,
+  net_send,
   net_close,
   net_local_host,
+  net_local_ip,
   net_local_port,
+  net_peer_host,
+  net_peer_port,
   net_peer_address,
+  net_peer_ip,
   net_address_host,
+  net_address_ip,
   net_address_port,
+  net_address_of,
   net_error,
   net_error_text,
 } from vm;
 
 let _bind: (Bytes, I32, Bool) -> Dynamic = net_udp_bind;
+let _connect: (Bytes, I32, Bytes, I32, Bool) -> Dynamic = net_udp_connect;
+let _dontFragment: (Dynamic, Bool) -> Bool = net_udp_dont_fragment;
+let _hopLimit: (Dynamic, I32) -> Bool = net_udp_hop_limit;
+let _trafficClass: (Dynamic, I32) -> Bool = net_udp_traffic_class;
+let _reportUnreachable: (Dynamic, Bool) -> Bool = net_udp_report_unreachable;
+let _unreachable: (Dynamic) -> Bytes = net_udp_unreachable;
+let _reportHeaders: (Dynamic, Bool) -> Bool = net_udp_report_headers;
+let _headers: (Dynamic) -> Bytes = net_udp_headers;
 // Its last argument, when not 0, lets a message reaching the inbox end the wait.
 let _receiveFrom: (Dynamic, I32, I32, I32) -> Bytes = net_receive_from;
+let _receiveMany: (Dynamic, I32, I32) -> Bytes = net_receive_many;
 let _sendToHost: (Dynamic, Bytes, Bytes, I32) -> Bool = net_send_to;
 let _sendToAddress: (Dynamic, Bytes, Bytes) -> Bool = net_send_to_address;
+let _duplicate: (Dynamic) -> Dynamic = net_sender;
+let _send: (Dynamic, Bytes) -> Bool = net_send;
 let _close: (Dynamic) -> Bool = net_close;
 let _localHost: (Dynamic) -> Bytes = net_local_host;
 let _localPort: (Dynamic) -> I32 = net_local_port;
+let _peerHost: (Dynamic) -> Bytes = net_peer_host;
+let _peerPort: (Dynamic) -> I32 = net_peer_port;
 let _peerAddress: (Dynamic) -> Bytes = net_peer_address;
+let _localIp: (Dynamic) -> Bytes = net_local_ip;
+let _peerIp: (Dynamic) -> Bytes = net_peer_ip;
 let _addressHost: (Bytes) -> Bytes = net_address_host;
 let _addressPort: (Bytes) -> I32 = net_address_port;
+let _addressIp: (Bytes) -> Bytes = net_address_ip;
+let _addressOf: (Bytes, I32) -> Bytes = net_address_of;
 let _error: () -> I32 = net_error;
 let _errorText: (I32) -> Bytes = net_error_text;
 
@@ -46,6 +80,7 @@ let _errorText: (I32) -> Bytes = net_error_text;
 let _TIMED_OUT = -1;
 // What net_error says when a message reached the inbox before any datagram.
 let _MESSAGE = -3;
+let _UNREACHABLE = -4;
 
 // Throws why the last call failed.
 let _raise = fn() { throw _errorText(_error()); };
@@ -54,35 +89,107 @@ let _raise = fn() { throw _errorText(_error()); };
 let _unlessTimedOut = fn() { if (_error() != _TIMED_OUT) { _raise(); }; };
 
 /* A sender's socket address, as received. It is a record, so == and HashMap
- * keys compare its raw bytes; hostOf and portOf decode it only when asked. */
+ * keys compare its raw bytes; hostOf, ipOf and portOf decode it only when
+ * asked. */
 export typedef Address = { let raw: Bytes; };
 
 // The numeric host of ADDRESS.
 export let hostOf = fn(address: Address): Bytes { _addressHost(address.raw) };
 
+/* The bytes of ADDRESS's host, four for IPv4 and sixteen for IPv6, as
+ * std.net.Ip gives them. */
+export let ipOf = fn(address: Address): Bytes { _addressIp(address.raw) };
+
 // The port of ADDRESS.
 export let portOf = fn(address: Address): I32 { _addressPort(address.raw) };
 
+/* The address of IP, the 4 or 16 bytes std.net.Ip gives, and PORT, equal to one received from
+ * them, to send to without resolving a host each time; throws for any other IP or port. */
+export let addressOf = fn(ip: Bytes, port: I32): Address {
+  let raw = _addressOf(ip, port);
+  if (raw.len() == 0) { _raise(); };
+  { raw: raw }
+};
+
 let _sender = fn(handle: Dynamic): Address { { raw: _peerAddress(handle) } };
 
-// A datagram received: its bytes and the parsed address of its sender.
+// The datagram DATA just received on HANDLE, with the headers it came with.
+let _received = fn(handle: Dynamic, data: Bytes): Datagram {
+  let headers = _headers(handle);
+  headers.len() == 2 ? new Datagram(data, _sender(handle), Bytes.get_u8(headers, 0), Bytes.get_u8(headers, 1))
+    : new Datagram(data, _sender(handle))
+};
+
+/* A datagram received: its bytes, the parsed address of its sender, and its IPv4 TTL or IPv6 hop
+ * limit and IPv4 TOS or IPv6 traffic class, each -1 unless the socket asked for them with
+ * reportHeaders and the datagram came with them. */
 export typedef Datagram = {
   let data: Bytes;
   let address: Address;
+  let ttl: I32;
+  let tos: I32;
 };
 
 export prototype Datagram {
-  init(data: Bytes, address: Address) {
+  init(data: Bytes, address: Address, ttl: I32 = -1, tos: I32 = -1) {
     this.data = data;
     this.address = address;
+    this.ttl = ttl;
+    this.tos = tos;
   };
 };
 
-// What receiveOr gives: the datagram received, or the message that came first.
+/* An ICMP error for a datagram sent: the address it was sent to, the ICMP type and code, and the
+ * error's extra data, which for fragmentation needed is the next hop's MTU. */
+export typedef Unreachable = {
+  let address: Address;
+  let kind: I32;
+  let code: I32;
+  let data: I32;
+};
+
+/* What receiveOr gives: the datagram received, an ICMP error, or the message
+ * that came first. */
 export enum Event<M> {
   Datagram(value: Datagram);
+  Unreachable(value: Unreachable);
   Message(value: M);
 }
+
+// The address packed at AT in RAW: its length, one byte, then its bytes.
+let _addressAt = fn(raw: Bytes, at: I32): Address { { raw: Bytes.slice(raw, at + 1, Bytes.get_u8(raw, at)) } };
+
+let _takeUnreachable = fn(handle: Dynamic): ?Unreachable {
+  let raw = _unreachable(handle);
+  if (Bytes.len(raw) == 0) { return null; };
+  let len = Bytes.get_u8(raw, 0);
+  {
+    address: _addressAt(raw, 0),
+    kind: Bytes.get_u8(raw, len + 1),
+    code: Bytes.get_u8(raw, len + 2),
+    data: match (Bytes.slice(raw, len + 3, 4)) { bits[u32.be(info)] => info, _ => 0 },
+  }
+};
+
+/* A send-only copy of a socket, which any process may own: it sends from the socket's address
+ * and port, whichever process owns the socket, and receives nothing. Closing the socket leaves it
+ * open, and the other way round. Close a Sender once done: one dropped unclosed keeps its place in
+ * the scheduler's poller until its socket closes. */
+export typedef Sender = { let handle: Dynamic; };
+
+export prototype Sender {
+  init(handle: Dynamic) { this.handle = handle; };
+  // As Socket's sendTo.
+  sendTo(data: Bytes, to: Address) {
+    if (!_sendToAddress(this.handle, data, to.raw)) { _raise(); };
+  };
+  // As Socket's sendToHost.
+  sendToHost(data: Bytes, host: Bytes, port: I32) {
+    if (!_sendToHost(this.handle, data, host, port)) { _raise(); };
+  };
+  // Closes it; whether it was open.
+  close(): Bool { _close(this.handle) };
+};
 
 // A bound UDP socket.
 export typedef Socket = { let handle: Dynamic; };
@@ -97,6 +204,17 @@ export prototype Socket {
   sendToHost(data: Bytes, host: Bytes, port: I32) {
     if (!_sendToHost(this.handle, data, host, port)) { _raise(); };
   };
+  /* A send-only copy of this socket, owned by the caller and movable to another process; throws
+   * for a stream, a secured socket or a closed one. */
+  sender(): Sender {
+    let copy = _duplicate(this.handle);
+    if (copy == null) { _raise(); };
+    new Sender(copy)
+  };
+  // Sends DATA to this socket's connected peer, as one datagram.
+  send(data: Bytes) {
+    if (!_send(this.handle, data)) { _raise(); };
+  };
   /* The next datagram, up to MAX bytes of it, waiting for one as long as it
    * takes. */
   receive(max: I32): Datagram { this.receiveWithin(max, -1) as Datagram };
@@ -108,7 +226,28 @@ export prototype Socket {
       _unlessTimedOut();
       return null;
     };
-    new Datagram(data, _sender(this.handle))
+    _received(this.handle, data)
+  };
+  /* The datagrams already waiting, up to COUNT of them, and never more than 64, and up to MAX
+   * bytes of each, taken without waiting and, where the system can, with one call to it: fewer
+   * than that only when no more were waiting, and none when none was. An error met after some
+   * were taken is thrown by the next receive. */
+  receiveMany(max: I32, count: I32): Array<Datagram> {
+    let packed = _receiveMany(this.handle, max, count);
+    if ((Bytes.len(packed) == 0) && (_error() != 0)) { _raise(); };
+    let taken = Array.new<Datagram>(0);
+    let at = 0;
+
+    while (at < Bytes.len(packed)) {
+      let address = _addressAt(packed, at);
+      at += 1 + Bytes.get_u8(packed, at);
+      let size = (Bytes.get_u8(packed, at + 3) << 8) | Bytes.get_u8(packed, at + 4);
+      let data = Bytes.slice(packed, at + 5, size);
+      taken.push(Bytes.get_u8(packed, at) != 0 ? new Datagram(data, address, Bytes.get_u8(packed, at + 1), Bytes.get_u8(packed, at + 2))
+        : new Datagram(data, address));
+      at += 5 + size;
+    }
+    taken
   };
   /* As receive, but should a message reach INBOX before any datagram, it is
    * received instead; a datagram already waiting is received first. */
@@ -120,16 +259,42 @@ export prototype Socket {
     let data = _receiveFrom(this.handle, max, ms, 1);
     let code = Bytes.len(data) == 0 ? _error() : 0;
     if (code == _MESSAGE) { return Event.Message(inbox.receive()); };
+    if (code == _UNREACHABLE) { return Event.Unreachable(_takeUnreachable(this.handle) as Unreachable); };
     if ((code != 0) && (code != _TIMED_OUT)) { throw _errorText(code); };
-    code == 0 ? Event.Datagram(new Datagram(data, _sender(this.handle)))
+    code == 0 ? Event.Datagram(_received(this.handle, data))
       : null
   };
   // The port it is bound to, the one chosen for it when it was asked for 0.
   port(): I32 { _localPort(this.handle) };
   // The numeric address it is bound to.
   localHost(): Bytes { _localHost(this.handle) };
+  // The bytes of the address it is bound to; empty once closed.
+  localIp(): Bytes { _localIp(this.handle) };
+  /* The numeric host of the peer it is connected to, or for a socket that is
+   * not, of the last datagram's sender; empty before there is either. */
+  peerHost(): Bytes { _peerHost(this.handle) };
+  // The bytes of the address of the peer peerHost names; empty before there is one.
+  peerIp(): Bytes { _peerIp(this.handle) };
+  // The port of the peer peerHost names; -1 before there is one.
+  peerPort(): I32 { _peerPort(this.handle) };
   // Closes it; whether it was open.
   close(): Bool { _close(this.handle) };
+  /* Sets or clears the don't-fragment bit on datagrams sent, false where the
+   * platform cannot. */
+  dontFragment(on: Bool): Bool { _dontFragment(this.handle, on) };
+  // Sets the IPv4 TTL or IPv6 hop limit, 1 to 255, of datagrams sent.
+  hopLimit(n: I32): Bool { _hopLimit(this.handle, n) };
+  // Sets the IPv4 TOS or IPv6 traffic class, 0 to 255, of datagrams sent.
+  trafficClass(n: I32): Bool { _trafficClass(this.handle, n) };
+  /* Lets ICMP errors for the datagrams this unconnected socket sends reach
+   * receiveOr, Wait.any and unreachable, or stops them; false where the
+   * platform cannot, which is everywhere but Linux. */
+  reportUnreachable(on: Bool): Bool { _reportUnreachable(this.handle, on) };
+  /* Has each datagram received carry its TTL or hop limit and TOS or traffic class, or stops it;
+   * false where the platform cannot, which includes Windows, and for a secured socket. */
+  reportHeaders(on: Bool): Bool { _reportHeaders(this.handle, on) };
+  // The oldest ICMP error waiting, once reportUnreachable lets them in.
+  unreachable(): ?Unreachable { _takeUnreachable(this.handle) };
 };
 
 /* A socket bound to HOST, empty for every address, and PORT, 0 for any free
@@ -138,4 +303,15 @@ export let bind = fn(host: Bytes, port: I32, shared: Bool = false): Socket {
   let s = _bind(host, port, shared);
   if (s == null) { _raise(); };
   new Socket(s)
+};
+
+/* A socket connected to HOST and PORT. It binds LOCAL_HOST and LOCAL_PORT first, empty and 0 for
+ * any local address and free port. A connected socket receives only that peer's datagrams; `send`
+ * sends to it without resolving an address. */
+export let connect = fn(
+  host: Bytes, port: I32, localHost: Bytes = "", localPort: I32 = 0, shared: Bool = false
+): Socket {
+  let socket = _connect(host, port, localHost, localPort, shared);
+  if (socket == null) { _raise(); };
+  new Socket(socket)
 };

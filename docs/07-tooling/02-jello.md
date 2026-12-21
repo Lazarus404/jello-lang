@@ -13,7 +13,8 @@ jello main.jlo first "second argument"
 ```text
 jello [--no-jit | --require-jit] [--jit-report] [--schedulers <n>] [--jdll-path <dirs>]
       <program.jlo> [args...]
-jello --boot [--bundle] [--jdll-path <dirs>] [-o <executable>] <program.jlo>
+jello --boot [--bundle] [--sealed] [--jdll-path <dirs>] [-o <executable>] <program.jlo>
+jello --check-boot <executable>
 jello --jit-available
 jello --version
 jello --help
@@ -161,6 +162,9 @@ order, and takes the first that opens:
 7. `../lib` from there, where an installed VM keeps its libraries;
 8. `lib/` in `JELLO_ROOT`, the installation the installer names, when it is set.
 
+A sealed executable looks only in the first two, with its own directory as the module's (see
+[Executables](#executables)).
+
 A file that is there but will not open, such as one built for another machine, is passed over.
 When none is found, the VM exits with status 1, naming the file and every directory it tried, or,
 when a file was there but would not open, why the last such file would not. A
@@ -190,8 +194,18 @@ jello --boot --bundle -o dist/hello main.jlo
   Jello installed, it finds the standard libraries in `JELLO_ROOT` last.
 - `--bundle` copies each native library the program uses, `std.jdll` among them, into `jdll/`
   beside the executable, so that the directory can be moved or shipped as it is.
+- `--sealed` makes an executable that looks for native libraries only in `jdll/` beside itself
+  and beside itself, never in the current directory, `JELLO_JDLL_PATH`, beside `jello` or in
+  `JELLO_ROOT`, so it loads the libraries it was shipped with, or none, wherever it runs.
+  Making one, `jello` likewise takes the libraries it bundles only from the `--jdll-path`
+  directories and its own, never from a stray copy beside the module, in the current directory
+  or on `JELLO_JDLL_PATH`. `jelloc --release` makes its program this way (see
+  [Releasing an app](03-projects.md#releasing-an-app)).
+- `jello --check-boot <executable>` loads the executable's program and the native libraries it
+  needs, as the executable would where it is, and exits 0 without running it, or 1 with the load
+  error: a check that it will start there.
 - The module is loaded first, which checks it and finds its libraries; a module that does not
   load makes no executable.
 
 The format is the same on every system: the module and a 24-byte footer after the VM's own
-bytes.
+bytes, whose last eight say whether the executable is sealed.

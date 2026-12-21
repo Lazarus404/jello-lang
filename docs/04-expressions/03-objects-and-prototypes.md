@@ -188,6 +188,34 @@ let add = Counter.add;
 Std.string(get(d)) + " " + Std.string(add(d, 3))
 ```
 
+### Calling methods on the prototype
+
+The prototype is an Object too, so `P.m(args)` calls `m` with the prototype itself as `this`, just
+as `o.m(args)` does for any Object. A method that ignores `this` works like a static method, and
+reads of `this` find the prototype's default fields. The prototype also takes the `Object`
+functions, so `P.merge(mixin)` copies a mixin's functions into it, and every Object that delegates
+to `P` can then call them. An instance does not take these functions, because they would stand in
+for methods its prototype lacks.
+
+```jello
+// expect: a@b.com 12 1|0
+prototype Tx {
+  fee: 6;
+  validate(email: Bytes): Bytes { email };
+  feeOf(n: I32): I32 { (this.fee as I32) * n };
+};
+let HasHash = fn(keys: Array<Atom>): Object {
+  let show = fn(self: Object): Bytes {
+    keys.map(fn(k: Atom): Bytes { Std.string(self[k]) }).join("|")
+  };
+  { hash: show }
+};
+prototype Block { init(i: I32) { this.index = i; this.prev = "0"; }; };
+Block.merge(HasHash([:index, :prev]));
+let hash: Bytes = new Block(1).hash();
+Bytes.join([Tx.validate("a@b.com"), Std.string(Tx.feeOf(2)), hash], " ")
+```
+
 ## Delegation and super
 
 A prototype whose `__proto__` is another prototype delegates to it: its Objects find the parent's

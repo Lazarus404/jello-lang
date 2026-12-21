@@ -32,12 +32,15 @@ load {
   net_tcp_listen,
   net_tcp_accept,
   net_tcp_connect,
+  net_tcp_connect_from,
   net_read,
   net_write,
   net_close,
   net_local_host,
+  net_local_ip,
   net_local_port,
   net_peer_host,
+  net_peer_ip,
   net_peer_port,
   net_error,
   net_error_text,
@@ -46,6 +49,7 @@ load {
 let _listen: (Bytes, I32, Bool) -> Dynamic = net_tcp_listen;
 let _accept: (Dynamic, I32) -> Dynamic = net_tcp_accept;
 let _connect: (Bytes, I32, I32) -> Dynamic = net_tcp_connect;
+let _connectFrom: (Bytes, I32, I32, Bytes, I32) -> Dynamic = net_tcp_connect_from;
 // Its last argument, when not 0, lets a message reaching the inbox end the wait.
 let _read: (Dynamic, I32, I32, I32) -> Bytes = net_read;
 let _write: (Dynamic, Bytes) -> Bool = net_write;
@@ -54,6 +58,8 @@ let _localHost: (Dynamic) -> Bytes = net_local_host;
 let _localPort: (Dynamic) -> I32 = net_local_port;
 let _peerHost: (Dynamic) -> Bytes = net_peer_host;
 let _peerPort: (Dynamic) -> I32 = net_peer_port;
+let _localIp: (Dynamic) -> Bytes = net_local_ip;
+let _peerIp: (Dynamic) -> Bytes = net_peer_ip;
 let _error: () -> I32 = net_error;
 let _errorText: (I32) -> Bytes = net_error_text;
 
@@ -114,11 +120,15 @@ export prototype Stream {
   close(): Bool { _close(this.handle) };
   // The numeric address of its other end.
   peerHost(): Bytes { _peerHost(this.handle) };
+  // The bytes of the address of its other end, as std.net.Ip gives them; empty once closed.
+  peerIp(): Bytes { _peerIp(this.handle) };
   peerPort(): I32 { _peerPort(this.handle) };
   // The port of its own end.
   localPort(): I32 { _localPort(this.handle) };
   // The numeric address of its own end.
   localHost(): Bytes { _localHost(this.handle) };
+  // The bytes of the address of its own end; empty once closed.
+  localIp(): Bytes { _localIp(this.handle) };
 };
 
 // A socket listening for connections.
@@ -142,6 +152,8 @@ export prototype Listener {
   port(): I32 { _localPort(this.handle) };
   // The numeric address it listens on.
   localHost(): Bytes { _localHost(this.handle) };
+  // The bytes of the address it listens on; empty once closed.
+  localIp(): Bytes { _localIp(this.handle) };
   // Stops listening; whether it was open.
   close(): Bool { _close(this.handle) };
 };
@@ -166,3 +178,21 @@ export let connectWithin = fn(host: Bytes, port: I32, ms: I32): ?Stream {
 
 // A stream connected to HOST and PORT.
 export let connect = fn(host: Bytes, port: I32): Stream { connectWithin(host, port, -1) as Stream };
+
+/* As connectWithin, from LOCALHOST and LOCALPORT, in the family of HOST. A listener made with
+ * `shared` at that port may be listening there, as a relay's is; one that is not shared makes it
+ * fail. */
+export let connectFromWithin = fn(localHost: Bytes, localPort: I32, host: Bytes, port: I32, ms: I32): ?Stream {
+  let s = _connectFrom(host, port, ms, localHost, localPort);
+
+  if (s == null) {
+    _unlessTimedOut();
+    return null;
+  };
+  new Stream(s)
+};
+
+// As connect, from LOCALHOST and LOCALPORT, as connectFromWithin says.
+export let connectFrom = fn(localHost: Bytes, localPort: I32, host: Bytes, port: I32): Stream {
+  connectFromWithin(localHost, localPort, host, port, -1) as Stream
+};

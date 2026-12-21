@@ -9,7 +9,8 @@ import { contains, join, split, startsWith } from std.core.Bytes;
 import { exists, makeDirs, readText, writeText } from std.io.File;
 import { dirname } from std.io.Path;
 import type { Command } from std.io.Command;
-import { result } from std.io.Command;
+import { result, run } from std.io.Command;
+import { arch, os } from std.sys.Platform;
 import { replace } from std.core.RegExp;
 import degust.Golden as G;
 import { Json, jsonField, parseJson } from support.Json;
@@ -294,7 +295,7 @@ let testTestBinaries = fn(t: Test) {
   let hook = _P + "/testing/errors/Hook.test.jello";
   _rejects(t, [hook, "--test", "--path", pass], NONE, "test file " + hook + " is under no --path root");
   _usage(t, [(["--test", "--path", pass], "no test file"),
-    (["--test", strings, "--lex"], "--test cannot be combined with --lex or --parse")]);
+    (["--test", strings, "--lex"], "--test cannot be combined with --lex, --parse or --release")]);
 };
 
 // A project under --out, called NAME, of FILES, each a path in it and its
@@ -470,13 +471,57 @@ let testGetsDependencies = fn(t: Test) {
   T.equal(t, jelloc(["run", app + "/src/Main.jello"], env), (0, "lib", ""));
 };
 
+// jelloc deps.install puts a package into the package store, $JELLO_HOME/packages,
+// from which deps.get links the version a project asks for.
+let testInstallsAPackage = fn(t: Test) {
+  let lib = _project("install-lib", [("jello.json", "{ \"name\": \"lib\", \"version\": \"0.2.0\" }\n"), ("src/lib/Name.jello", "package lib;\nexport let NAME = \"installed\";\n")]);
+  let app = _project("install-app", [("jello.json", "{ \"name\": \"app\", \"version\": \"0.1.0\", \"dependencies\": { \"lib\": \"0.2.0\" } }\n"),
+    ("src/Main.jello", "import { NAME } from lib.Name;\nNAME\n")]);
+  let env = concat(_withVm(), ["JELLO_JLO_TOOL=" + jloTool(), "JELLO_HOME=" + fresh("install-home")]);
+  let (installed, _, _) = jelloc(["deps.install", lib + "/src"], env);
+  T.equal(t, installed, 0);
+  let (got, _, _) = jelloc(["deps.get", app], env);
+  T.equal(t, got, 0);
+  T.equal(t, jelloc(["run", app + "/src/Main.jello"], env), (0, "installed", ""));
+};
+
+/* --release compiles the project's entry module and makes, with jlo_tool, a
+ * folder named for the project, its version and the system, whose executable
+ * runs the program; outside a project there is nothing to release. */
+let testReleasesAProject = fn(t: Test) {
+  let app = _project("release-app", [
+    ("jello.json", "{ \"name\": \"app\", \"version\": \"0.3.0\", \"dependencies\": { \"lib\": \"0.1.0\" }, "
+      + "\"dev_dependencies\": { \"tool\": \"0.1.0\" }, \"package_paths\": [\"libs\"] }\n"),
+    ("libs/lib/src/lib/Say.jello", "package lib;\nexport let say = fn(): Bytes { \"released\" };\n"),
+    ("libs/lib/LICENSE", "lib's licence\n"),
+    ("libs/tool/LICENSE", "tool's licence\n"),
+    ("src/Main.jello", "import { say } from lib.Say;\nsay()\n")]);
+  let env = concat(_withVm(), ["JELLO_JLO_TOOL=" + jloTool()]);
+  let name = "app-0.3.0-" + os() + "-" + arch();
+  let (status, out, err) = jellocIn(app, ["--release"], env);
+  T.equal(t, (status, out), (0, ""));
+  has(t, err, "released " + name + " in ");
+  T.isTrue(t, exists(app + "/build/app.jlo"));
+  T.equal(t, run([app + "/build/release/" + name + "/app"], NONE), (0, "released\n", ""));
+  // The licences of the packages its program runs with, not those of its tests alone.
+  T.isTrue(t, exists(app + "/build/release/" + name + "/licenses/lib"));
+  T.isTrue(t, !exists(app + "/build/release/" + name + "/licenses/tool"));
+  let lone = _project("release-lone", [("src/Main.jello", "\"alone\"\n")]);
+  T.equal(t, jellocIn(lone, ["--release"], env), (1, "", "jelloc: --release needs a project (no jello.json here or above)"));
+};
+
 let testBadSubcommandLines = fn(t: Test) {
   _usage(t, [
     (["run", "--frobnicate", "x.jello"], "unknown option: --frobnicate"),
     (["run", "--path"], "--path requires a directory"),
     (["run", _P + "/testing"], "run takes a .jello file, not " + _P + "/testing"),
     (["deps.get", "a", "b"], "unexpected argument: b"),
-    (["deps.get", "--frobnicate"], "unknown option: --frobnicate")
+    (["deps.get", "--frobnicate"], "unknown option: --frobnicate"),
+    (["deps.install", "a", "b"], "unexpected argument: b"),
+    (["deps.install", "--frobnicate"], "unknown option: --frobnicate"),
+    (["--release", _P + "/core.jello"], "--release makes the project's entry module, not " + _P + "/core.jello"),
+    (["--release", "--lex"], "choose one of --lex, --parse, --hir, --ir, --jlo, --release"),
+    (["--test", "x.test.jello", "--release"], "--test cannot be combined with --lex, --parse or --release")
   ]);
 };
 

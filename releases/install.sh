@@ -6,8 +6,10 @@
 #
 #   <prefix>/sdk/<version>/   bin, lib, include, std and licenses
 #   <prefix>/current          the version in use
+#   <prefix>/packages/        the package store, which deps.get and deps.install
+#                             fill and uninstalling keeps
 #   ~/.config/jello/env.sh    puts <prefix>/current/bin on PATH and sets
-#                             JELLO_ROOT and JELLO_STD_PATH
+#                             JELLO_ROOT, JELLO_HOME and JELLO_STD_PATH
 #
 # Each shell profile that zsh, bash or sh reads at start-up sources env.sh, from a
 # block between "# >>> jello >>>" and "# <<< jello <<<", which the installer
@@ -148,9 +150,10 @@ ln -sfn "$TARGET" "$PREFIX/current"
 mkdir -p "$CONFIG"
 rm -f "$CONFIG/vm-env.sh"
 cat > "$ENV_FILE" <<EOF
-# Jello, written by install.sh: the tools on PATH, and where jelloc finds the
-# standard library.
+# Jello, written by install.sh: the tools on PATH, where jelloc finds the
+# standard library, and the package store, in JELLO_HOME.
 export JELLO_ROOT="$PREFIX/current"
+export JELLO_HOME="$PREFIX"
 case ":\${PATH}:" in
   *":\${JELLO_ROOT}/bin:"*) ;;
   *) export PATH="\${JELLO_ROOT}/bin:\${PATH}" ;;
